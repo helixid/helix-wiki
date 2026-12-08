@@ -28,7 +28,7 @@ docker compose up --build
 
 | Demo | Language | What it proves | LLM key |
 | --- | --- | --- | --- |
-| [`e2e-consent-demo`](./consent-demo.md) | TypeScript | Two independent service providers each ask the user's consent on HelixID's consent page, where the user picks how long to allow and her own key signs one grant; a second booking with the same provider reuses the grant instead of asking again | optional |
+| [`e2e-consent-demo`](./consent-demo.md) | TypeScript | Two independent service providers each ask the user's consent on HelixID's consent page, where the user picks how long to allow and their own key signs one grant; a second booking with the same provider reuses the grant instead of asking again | optional |
 | `e2e-consent-demo-py` | Python | The same flow through `helixid-sdk-py` | optional |
 | [`e2e-travel-concierge`](./travel-concierge.md) | TypeScript | An LLM agent signs a request proof per call; the MCP service verifies it in-process before a tool runs, on the agent's own capability attestations or on a hand-off another agent signed | **required** |
 | `e2e-travel-concierge-py` | Python | The same flow through `helixid-sdk-py` | **required** |
@@ -76,7 +76,7 @@ Every sign-in across the demos uses a fixed demo credential:
 | Helix Stay sign-in (consent demos) | `ada` / `stay-demo-ada`, or `grace` / `stay-demo-grace` |
 | HelixID Console | `admin` / `admin` |
 
-The Travel Concierge chat has no sign-in. HelixID's consent page has no sign-in of its own either: each service provider signs its user in, then sends her on to HelixID's page.
+The Travel Concierge chat has no sign-in. HelixID's consent page has no sign-in of its own either: each service provider signs its user in, then sends them on to HelixID's page.
 
 ### When a demo doesn't behave
 

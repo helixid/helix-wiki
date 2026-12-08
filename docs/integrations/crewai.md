@@ -101,7 +101,7 @@ from helix_crewai import helix_id_crewai_tool, sign_current_request
 
 MCP_URL = os.environ["ORDERS_MCP_URL"]       # the orders service's /mcp
 SERVICE_DID = os.environ["SERVICE_DID"]      # the orders service's DID
-AGENT_DID = os.environ["AGENT_DID"]
+AGENT_DID = os.environ["HELIX_AGENT_DID"]
 
 
 class LookupOrder(BaseTool):

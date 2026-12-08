@@ -410,7 +410,7 @@ Delivery is `best-effort` by default: a failed write logs a warning (at most onc
 | `RESUME_REFUSED` | 403 | A retry's resume token or grant was refused. |
 | `KYAOS_REJECTED` | 400 | A KYA-OS session id that is unknown, expired or another agent's. |
 
-`AuthorizationServerUnavailableError` means the authorization server could not be reached or gave an unusable answer. It is a server fault, not a bad credential.
+`AuthorizationServerUnavailableError` means the OAuth server could not be reached or gave an unusable answer. It is a server fault, not a bad credential.
 
 ### OAuth
 
@@ -441,7 +441,7 @@ app = HelixMcpGate(
 | `jwks_refetch_cooldown_seconds` | `30.0` | Minimum gap between refetches triggered by an unknown `kid`. |
 | `require_access_token_type` | `False` | Require the JWT header `typ` to be `at+jwt`. |
 
-`OAuthIntrospectionOptions(client_id, client_secret, endpoint=None, cache_ttl_seconds=60.0, allow_missing_audience=False)` holds this server's client credentials at the authorization server. Left out, `endpoint` is read from the issuer's metadata.
+`OAuthIntrospectionOptions(client_id, client_secret, endpoint=None, cache_ttl_seconds=60.0, allow_missing_audience=False)` holds this server's client credentials at the OAuth server. Left out, `endpoint` is read from the issuer's metadata.
 
 With a list of issuers, a JWT is routed by its `iss` claim, and an issuer not in the list is refused without a network call. Only one issuer in the list may use introspection, because an opaque token names no issuer.
 

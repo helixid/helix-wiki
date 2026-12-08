@@ -9,7 +9,7 @@ description: Put an MCP server behind HelixID in five minutes, with the order-ma
 # MCP Quickstart
 
 In five minutes you will run an MCP server whose tools are protected by [`@helixid/mcp-middleware`](../sdk/mcp.md), and
-watch it refuse a tool call that lacks the right scope. Nothing to sign up for and no authorization server: the sample's
+watch it refuse a tool call that lacks the right scope. Nothing to sign up for and no OAuth server: the sample's
 demo mode accepts two fixed tokens on your own machine.
 
 The sample is an order-management server with two tools:
@@ -145,9 +145,9 @@ SERVICE_DID=did:web:orders.example pnpm --filter @helixid/example-mcp-order-mana
   `KYAOS_RESUME_TTL_SECONDS` (default 600) the resume token's lifetime. To send users to a consent page of your own,
   set `KYAOS_AUTHORIZATION_URL` instead (not both); retries are then refused outside demo mode until you wire in a
   verifier. See [Agents that are not yet authorized](../integrations/mcp.md#agents-that-are-not-yet-authorized).
-- **A real authorization server.** Drop demo mode and set `OAUTH_ISSUER`. The issuer URL is enough: its keys are read
+- **A real OAuth server.** Drop demo mode and set `OAUTH_ISSUER`. The issuer URL is enough: its keys are read
   from its metadata, and access tokens must be JWTs whose audience is the server's MCP URL (`MCP_RESOURCE`, default
-  `http://localhost:3700/mcp`). For an authorization server that issues opaque tokens, add `OAUTH_CLIENT_ID` and
+  `http://localhost:3700/mcp`). For an OAuth server that issues opaque tokens, add `OAUTH_CLIENT_ID` and
   `OAUTH_CLIENT_SECRET` and tokens are checked by RFC 7662 introspection. `OAUTH_JWKS_URI` and
   `OAUTH_INTROSPECTION_URL` give the endpoints explicitly and skip discovery.
 - **Several identity providers.** Set `OAUTH_ISSUERS` to a JSON array of trusted tenants: provider presets (`entra`,

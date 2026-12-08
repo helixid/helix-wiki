@@ -39,7 +39,7 @@ What the gate does:
 - serves the RFC 9728 metadata at `/.well-known/oauth-protected-resource<path>`, and `/.well-known/mcp` whenever it knows its DID;
 - reads each POST to the MCP path and passes every JSON-RPC request through the check; other methods on that path get 405, a body over `maxBodyBytes` gets 413;
 - lets the open methods through (`initialize`, `notifications/initialized`, `tools/list`), and requires a verified caller for every other;
-- answers a refusal with 401 / 403 / 400 and `WWW-Authenticate`, and 503 with `Retry-After: 5` when an authorization server is down;
+- answers a refusal with 401 / 403 / 400 and `WWW-Authenticate`, and 503 with `Retry-After: 5` when an OAuth server is down;
 - answers an agent that has no grant for a tool with `needs_authorization`, when that is configured;
 - signs its answers, when the KYA-OS runtime (`kyaos`) is set;
 - sends audit by itself;
@@ -64,7 +64,7 @@ The verifier runs in the service's own process. It resolves the agent's DID docu
 | `tools` | none | Per-tool settings: `minimumLevel`, and `requireDelegation: true`, which makes that tool need a grant: an agent's own attestations are not enough. |
 | `l3MinusSatisfiesL3` | `true` | Whether an `L3-minus` call (a proof with no OAuth token to bind to) meets an `L3` minimum. |
 | `needsAuthorization` | none (plain 403) | Answers a call whose grant is missing or does not cover the tool with `needs_authorization` and a consent link, and verifies the retry that carries the resume token. Built with `createNeedsAuthorization()`. |
-| `oauth` | none | Accept bearer access tokens from one trusted authorization server, or an array of them (see `OAuthIssuerOptions`). |
+| `oauth` | none | Accept bearer access tokens from one trusted OAuth server, or an array of them (see `OAuthIssuerOptions`). |
 | `validateOAuthToken` | none | `(token) => Promise<AuthResult>`: your own bearer validation, for credentials no standard describes. Use this **or** `oauth`, not both. |
 | `audit` | built in | Left out, the gate builds its own audit with `HELIX_API_KEY` (see [Audit](#audit)). Settings (`{ includeToolNames, delivery, outboxDir, startupCheck }`), an `McpAuditTrail` of your own, or `false`. |
 | `kyaos` | none | The KYA-OS runtime from `createKyaOs()`: the handshake tool, sessions, and signed answers. |
@@ -250,7 +250,7 @@ The status cache (`RedisStatusCacheStore`), the rotation-sequence store (`RedisR
 | `ProofError` | Error class for `PROOF_MISSING` and `PROOF_INVALID`. Its `reasons` are the verifier's reason codes. `LevelError` extends it. |
 | `MCPAuthError` | Error class for `CREDENTIAL_CONFLICT`, `OAUTH_TOKEN_INVALID`, `TOOL_NOT_PERMITTED`, `RESOURCE_NOT_PERMITTED`, `PROMPT_NOT_PERMITTED`. |
 | `ToolScopeError` | The `INSUFFICIENT_SCOPE` error. Adds `requiredScope` (the first scope the caller lacked) and `requiredScopes` (everything the tool requires). |
-| `AuthorizationServerUnavailableError` | The authorization server could not be reached or gave an unusable answer (metadata, JWKS or introspection). Not a bad credential: answer 5xx, never 401. |
+| `AuthorizationServerUnavailableError` | The OAuth server could not be reached or gave an unusable answer (metadata, JWKS or introspection). Not a bad credential: answer 5xx, never 401. |
 
 ## Where credentials are read
 
@@ -276,15 +276,15 @@ What an OAuth validator resolves to.
 
 ## `OAuthIssuerOptions`
 
-One trusted authorization server. The `oauth` option takes one of these or an array (`OAuthOptions`).
+One trusted OAuth server. The `oauth` option takes one of these or an array (`OAuthOptions`).
 
 | Option | Default | Purpose |
 | --- | --- | --- |
 | `issuer` | required | Expected `iss`. Must match the token's claim exactly, including any trailing slash. |
 | `audience` | required | Expected `aud` (string or list): this server's resource identifier. |
-| `jwksUri` | from metadata | The authorization server's `jwks_uri`. Must be `https`, except on a loopback host. |
+| `jwksUri` | from metadata | The OAuth server's `jwks_uri`. Must be `https`, except on a loopback host. |
 | `introspection` | none | `{ clientId, clientSecret, endpoint?, cacheTtlMs?, allowMissingAudience? }`: check tokens by RFC 7662 introspection. See below. |
-| `introspectJwts` | `false` | With both `jwksUri` and `introspection`: after a JWT's signature and claims check out, also introspect it, so a token revoked at the authorization server is refused before it expires. |
+| `introspectJwts` | `false` | With both `jwksUri` and `introspection`: after a JWT's signature and claims check out, also introspect it, so a token revoked at the OAuth server is refused before it expires. |
 | `scopeClaims` | `['scope', 'scp']` | The claims that carry granted scopes. All listed are merged; each may be a space-separated string or an array. |
 | `requireAccessTokenType` | `false` | Require the JWT header `typ` to be `at+jwt` (RFC 9068), so an ID token with a matching audience is not accepted as an access token. |
 | `algorithms` | RS/PS/ES 256–512, EdDSA | Allowed signing algorithms. `none` and `HS*` are never accepted. |
@@ -301,7 +301,7 @@ One trusted authorization server. The `oauth` option takes one of these or an ar
 
 A URL the entry leaves out (`jwks_uri`, or `introspection_endpoint` when `introspection` has no `endpoint`) is read from the issuer's metadata: `<issuer>/.well-known/openid-configuration` or the RFC 8414 `oauth-authorization-server` document. It is fetched on first use, kept, and retried on the next token if the lookup failed. The issuer must then be `https` (or loopback).
 
-**Several issuers.** A JWT is routed to its issuer by its `iss` claim, before verification, and that issuer's validator re-checks `iss` on the verified claims. An issuer not in the list is refused before any request is sent to an authorization server. A token that is not a JWT is opaque and names no issuer, so it goes to the one issuer configured for introspection. Only one issuer may have `introspection`; construction throws otherwise, as it does for an empty list or an issuer listed twice.
+**Several issuers.** A JWT is routed to its issuer by its `iss` claim, before verification, and that issuer's validator re-checks `iss` on the verified claims. An issuer not in the list is refused before any request is sent to an OAuth server. A token that is not a JWT is opaque and names no issuer, so it goes to the one issuer configured for introspection. Only one issuer may have `introspection`; construction throws otherwise, as it does for an empty list or an issuer listed twice.
 
 JWT validation checks the signature, `iss`, `aud`, `exp` (required), `nbf` (if present) and `sub` (required). The client is read from `client_id` or `azp`. Tokens with a `crit` header are rejected.
 
@@ -309,18 +309,18 @@ JWT validation checks the signature, `iss`, `aud`, `exp` (required), `nbf` (if p
 
 | Option | Default | Purpose |
 | --- | --- | --- |
-| `clientId`, `clientSecret` | required | This server's own client credentials at the authorization server, sent as HTTP Basic. |
+| `clientId`, `clientSecret` | required | This server's own client credentials at the OAuth server, sent as HTTP Basic. |
 | `endpoint` | from metadata | The `introspection_endpoint`. Must be `https`, except on a loopback host. `createIntrospectionValidator` needs it given; `createOAuthValidator` can discover it. |
 | `cacheTtlMs` | 60 seconds | How long a positive answer is reused, never past the token's `exp`. `0` disables the cache. "Not active" answers and failures are not cached. |
 | `allowMissingAudience` | `false` | Accept an active token whose introspection response has no `aud`. Off by default: without an audience there is no proof the token was issued for this server. |
 
 An introspected token must be reported `active`, must not be reported as another token type (`token_type` other than `bearer` or `access_token`), and passes the same issuer, audience, expiry and not-before checks. Its subject is `sub`, or `client_id` when there is no `sub`.
 
-Introspection needs this server's own client at the authorization server, so it fits a tenant you run. Tokens from another organisation's tenant can only be verified by public keys, as JWTs.
+Introspection needs this server's own client at the OAuth server, so it fits a tenant you run. Tokens from another organisation's tenant can only be verified by public keys, as JWTs.
 
 ### Provider presets
 
-There is no provider-wide default: every customer of Auth0, Okta, Entra or Keycloak has their own authorization server, and trusting "Auth0" would accept tokens issued in anyone's tenant. A preset takes the values that name **your** tenant and fills in that provider's exact issuer string and endpoints.
+There is no provider-wide default: every customer of Auth0, Okta, Entra or Keycloak has their own OAuth server, and trusting "Auth0" would accept tokens issued in anyone's tenant. A preset takes the values that name **your** tenant and fills in that provider's exact issuer string and endpoints.
 
 | Preset | You give | Tokens | Notes |
 | --- | --- | --- | --- |
@@ -362,14 +362,14 @@ const requireHelix = helixidMCPMiddleware({
 
 Every mapped response carries two challenges in one `WWW-Authenticate` header, `Bearer …` and `KyaOS …`, each with
 `resource_metadata`. On a missing scope, each challenge also carries `scope="…"` listing every scope the tool requires
-(RFC 6750), so a client can ask its authorization server for them and retry once.
+(RFC 6750), so a client can ask its OAuth server for them and retry once.
 
 Under `kyaos`, a refusal body also carries the signed `denied` proof at `_meta["org.kya-os/response-proof"]`. An agent
 that has a DID but no grant for the tool is not answered with a plain refusal when `needsAuthorization` is set: it gets
 [`needs_authorization`](#needs_authorization-and-consent).
 
 Other errors map to `undefined`: handle them as server errors. That includes `AuthorizationServerUnavailableError`,
-thrown when the authorization server's metadata, JWKS or introspection endpoint cannot be reached or returns something
+thrown when the OAuth server's metadata, JWKS or introspection endpoint cannot be reached or returns something
 unusable. The caller's token was not shown to be bad, so answer 5xx, never 401. The gate answers 503 with `Retry-After: 5`.
 
 ## Removed since earlier releases

@@ -266,7 +266,7 @@ For code that signs links itself: `kyaos.buildDelegationHop(input, signer)` sign
 
 ## Upstream accounts: `kyaos.connections`
 
-On the hosted service, an agent can link its user's upstream account (GitHub first) through Helix, and get that user's upstream token for each use. Every call to Helix is a JWS the agent signs with its DID key. The token comes from an RFC 8693 token exchange; the agent never holds Helix's client secret and should not store the upstream token. The Python SDK has no equivalent yet.
+On the hosted service, an agent can link its user's upstream account (GitHub first) through Helix, and ask Helix for a token each time it needs the upstream API (for the GitHub App, a fresh installation token narrowed to the repositories asked for). Every call to Helix is a JWS the agent signs with its DID key. The token comes from an RFC 8693 token exchange; the agent never holds Helix's client secret and should not store the upstream token. The Python SDK has no equivalent yet. How connections work, and what the user sees, is in [Connections](../concepts/connections.md).
 
 ```typescript
 const connections = kyaos.connections.createConnectionsClient({ helixUrl: 'https://api.helixid.dev', signer })

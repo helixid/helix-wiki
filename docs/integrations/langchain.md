@@ -38,7 +38,7 @@ import { HelixCustodialSigner } from '@helixid/sdk-js';
 // Helix-held key (the default on the hosted service): HelixID signs when the agent asks.
 const signer = new HelixCustodialSigner({
   apiUrl: 'https://api.helixid.dev',
-  did: process.env.AGENT_DID!,
+  did: process.env.HELIX_AGENT_DID!,
   apiKey: process.env.HELIX_API_KEY!, // this agent's API key
 });
 ```
@@ -52,7 +52,7 @@ from helix_sdk import HelixCustodialSigner
 
 # Helix-held key (the default on the hosted service): HelixID signs when the agent asks.
 signer = HelixCustodialSigner(
-    os.environ["AGENT_DID"],
+    os.environ["HELIX_AGENT_DID"],
     api_url="https://api.helixid.dev",
     api_key=os.environ["HELIX_API_KEY"],  # this agent's API key
 )

@@ -41,7 +41,7 @@ Nothing in verification asks the *issuer* to vouch for this specific request. Th
 
 Not on a single internal call. A cached OAuth token is checked in process with no reads at all. For internal APIs inside one trust domain, OAuth is the simpler and faster choice.
 
-The case for HelixID is **delegation chains and cross-organization calls**. The request carries its whole chain, so the service checks every link itself, without asking any delegating agent or issuer to approve the request. What grows with the chain is signature checks and DID lookups, not calls to an authorization server. See [Comparisons](../comparisons/why-not-just-use.md).
+The case for HelixID is **delegation chains and cross-organization calls**. The request carries its whole chain, so the service checks every link itself, without asking any delegating agent or issuer to approve the request. What grows with the chain is signature checks and DID lookups, not calls to an OAuth server. See [Comparisons](../comparisons/why-not-just-use.md).
 
 ## Caching architecture
 

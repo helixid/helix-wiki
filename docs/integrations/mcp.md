@@ -16,7 +16,7 @@ names in snake case.
 It accepts two kinds of caller, so existing clients keep working:
 
 - **HelixID agents** sign a request proof for each call. The gate verifies it in the service's own process.
-- **Standard MCP OAuth 2.1 clients** send a bearer access token, validated against your authorization server.
+- **Standard MCP OAuth 2.1 clients** send a bearer access token, validated against your OAuth server.
 
 Either way the caller ends up with a set of scopes, checked against the scopes you require for the tool being called.
 
@@ -137,9 +137,9 @@ Ambiguous credentials are refused with `CREDENTIAL_CONFLICT` (400), never resolv
 - a delegation chain **without** a request proof, plus a bearer token;
 - a call forwarded by another service (`KYA-OS-Delegation-*` headers) that also carries a proof or chain in `_meta`.
 
-### Trusting authorization servers
+### Trusting OAuth servers
 
-`oauth` takes one authorization server or an array of them, so agents from different identity providers can share one
+`oauth` takes one OAuth server or an array of them, so agents from different identity providers can share one
 MCP server:
 
 <Tabs groupId="sdk-language">
@@ -180,11 +180,11 @@ oauth = [
   yourself to skip discovery.
 - **Presets name your tenant, not a provider.** `entra`, `auth0`, `okta` and `keycloak` turn a tenant ID or domain into
   that provider's exact issuer string and endpoints. There is no "trust Auth0": every customer of those providers has
-  their own authorization server, and the one you trust has to be yours.
+  their own OAuth server, and the one you trust has to be yours.
 - **JWTs are routed by `iss`.** A token goes to the issuer it names, which then verifies it; an issuer not in the list is
-  refused before any request is sent to an authorization server.
+  refused before any request is sent to an OAuth server.
 - **Opaque tokens are introspected.** Add `introspection: { clientId, clientSecret }`, this server's own client at the
-  authorization server, to one issuer. Only one issuer may use introspection, because an opaque token does not say who
+  OAuth server, to one issuer. Only one issuer may use introspection, because an opaque token does not say who
   issued it. Set `introspectJwts: true` on that issuer to also introspect its JWTs, so a revoked token is refused before
   it expires.
 - **Scopes can come from other claims.** `scopeClaims` names the claims to read; the default is `scope` and `scp`, and
@@ -221,7 +221,7 @@ A `PROOF_INVALID` refusal carries the verifier's reason codes (`nonce_replayed`,
 `requiredLevel`. The `scope` attribute on a 403 lets an OAuth client request the missing scopes from its authorization
 server and retry.
 
-A fault that is not the caller's is never a 401: the caller's credential was not shown to be bad. An authorization server
+A fault that is not the caller's is never a 401: the caller's credential was not shown to be bad. An OAuth server
 whose metadata, keys or introspection endpoint cannot be reached gets `503` with `Retry-After: 5` and
 `{ "error": "temporarily_unavailable" }`. Any other server fault gets `500` with `{ "error": "server_error" }`.
 
@@ -418,7 +418,7 @@ import { HelixCustodialSigner, kyaos } from '@helixid/sdk-js';
 
 const signer = new HelixCustodialSigner({
   apiUrl: 'https://api.helixid.dev',
-  did: process.env.AGENT_DID!,
+  did: process.env.HELIX_AGENT_DID!,
   apiKey: process.env.HELIX_API_KEY!, // this agent's API key
 });
 
@@ -438,7 +438,7 @@ import os
 from helix_sdk import HelixCustodialSigner, kyaos
 
 signer = HelixCustodialSigner(
-    os.environ["AGENT_DID"],
+    os.environ["HELIX_AGENT_DID"],
     api_url="https://api.helixid.dev",
     api_key=os.environ["HELIX_API_KEY"],  # this agent's API key
 )
@@ -461,7 +461,7 @@ This signer is for a Helix-held key, the default on the hosted service. An agent
 `kyaos.EnvSigner`; nothing else changes. See [Choosing key custody](../get-started/installation-and-modes.md#choosing-key-custody).
 
 OAuth clients need nothing from HelixID: they follow the server's `WWW-Authenticate` challenge and the RFC 9728 metadata
-to the authorization server, exactly as with any protected MCP server.
+to the OAuth server, exactly as with any protected MCP server.
 
 ## Response proofs and discovery
 
