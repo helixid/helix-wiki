@@ -16,7 +16,7 @@ HelixID replaces shared API keys with scoped, revocable, auditable credentials. 
 :::note[Positioning, stated precisely]
 HelixID does not replace OAuth or your identity provider. Inside one organization they work well: use them. HelixID is for the moment an agent crosses into a service owned by someone else — cross-organization trust, delegation chains, and credentials a third party can audit. See [Why not just use OAuth?](../comparisons/why-not-just-use.md).
 
-It is a trust primitive built on open standards, not a SaaS wrapper. Everything described in these docs is open source and self-hostable.
+It is a trust primitive built on open standards, not a SaaS wrapper. The SDKs and the server are open source and self-hostable. The hosted service at [app.helixid.dev](https://app.helixid.dev) adds accounts and keys that HelixID holds for you.
 :::
 
 ## The Problem
@@ -40,16 +40,16 @@ In one sentence: **an agent signs every request with its own key, the service it
 | | What it is | Says |
 | --- | --- | --- |
 | **DID** | The agent's identifier, with its public key in a DID document | Who the agent is, and which domain and account stand behind it |
-| **Agent credentials** | One `AgentIdentityCredential` and one `CapabilityAttestationCredential` per scope, published on the agent's Entity Card (`card.json`) | What the agent may do at most |
-| **Grant** | A signed delegation, issued for one service | What the agent may do at that service, and for whom |
+| **Agent credentials** | One capability attestation (`CapabilityAttestationCredential`) per scope, signed by the agent's account and listed on its Entity Card (`card.json`) | What the agent may do at most, and how far it may pass that on (`maxDelegationDepth`, 0–5) |
+| **Grant** | A signed delegation link for one service: signed by a user on Helix's consent page, or handed on by another agent | What the agent may do at that service, and for whom |
 | **Request proof** | A signature over one request, made with the agent's key | That this request really comes from that agent, for this service, right now |
 
-A grant can never widen what the agent's credentials attest, and the agent can never act for a user beyond what that user approved.
+An agent has no separate identity credential: it is its DID, its capability attestations and the grants given to it. A grant can never widen what the agent's attestations allow, and the agent can never act for a user beyond what that user approved.
 
 | Step | What happens |
 | --- | --- |
-| **1. Identity** | The agent is created. It gets a DID, a key, and its credentials. The credentials are published on its Entity Card, which is reachable from its DID document. |
-| **2. Grant** | When the agent is to act for a user, the user approves it once. The approval is a signed grant for that agent at that service. |
+| **1. Identity** | The agent is created. It gets a DID, a key, and one capability attestation per scope. Its Entity Card lists them and is reachable from its DID document. |
+| **2. Grant** | When the agent is to act for a user, the service signs the user in and sends them to Helix's consent page. The user picks how long to allow, can untick scopes, and signs one grant for that agent at that service with their own key. |
 | **3. Sign** | For each call, the agent signs a request proof. The proof is bound to that one request body and that one service, carries a nonce, and lives 60 seconds at most. |
 | **4. Check** | The service verifies the proof in its own process. It resolves the agent's DID document and card, and checks the proof, the credentials, the grant and revocation status. The HelixID API is not asked per call. |
 | **5. Act and record** | Allowed → the tool runs. Denied → an error, and the action never happens. Either way it is written to the audit log. |
@@ -68,28 +68,29 @@ HelixID is a **5-layer trust stack** for AI agents, not just an identity library
 | **2. Authority** | Scoped credentials and grants that prove what an agent is allowed to do | W3C Verifiable Credentials with delegation chains |
 | **3. Enforcement** | Runtime verification and authorization checks at execution boundaries | The MCP gate, verifying each request in-process |
 | **4. Audit** | A record of issuance, consent, verification, authorization and action | The gate sends audit events by itself |
-| **5. Revocation** | Revocation read as a static, cacheable document — no per-credential call to the issuer | W3C Bitstring Status List |
+| **5. Revocation** | Revocation read as a signed, cacheable list — no per-credential call to the issuer | W3C Bitstring Status List |
 
 Each layer is covered in [Core Concepts](../concepts/trust-stack.md).
 
 ## Roles
 
-HelixID is built around three distinct actors.
+HelixID is built around four actors.
 
 | Role | Who | What they do |
 | --- | --- | --- |
-| **Account owner** | The team building the AI product | Creates agents and services, decides their scopes, manages revocation |
-| **AI Agent** | The autonomous software process | Signs a request proof for each call, and carries its grant |
-| **Service Provider** | The API or MCP server the agent calls | Verifies each call, checks scopes, asks its users for consent |
+| **Account owner** | The team building the AI product | Creates agents and services, signs their capability attestations (one per scope), revokes them |
+| **AI Agent** | The autonomous software process | Signs a request proof for each call, and carries a grant when it acts for a user |
+| **Service Provider** | The API or MCP server the agent calls | Verifies each call, checks scopes, sends its users to Helix's consent page when a tool needs consent |
+| **User** | The person an agent acts for | Approves a grant on Helix's consent page, and can withdraw it |
 
 ### Account owner
 
-The account owner creates agents in the console ([app.helixid.dev](https://app.helixid.dev)) or through the API, and chooses how each agent's key is held:
+The account owner creates agents in the console ([app.helixid.dev](https://app.helixid.dev)) or through the API, gives each one its scopes, and chooses how each agent's key is held:
 
-- **Helix-held key with Helix hosting.** This is the default for a new account. HelixID keeps the key and signs when the agent asks. HelixID also serves the agent's DID document and Entity Card.
-- **Own key.** The agent holds its private key. It can also host its own DID document and card on its own domain.
+- **Helix-held key with Helix hosting.** The default on the hosted service. HelixID keeps the key and signs when the agent asks. HelixID also serves the agent's DID document and Entity Card.
+- **Own key.** The agent holds its private key, and HelixID only sees the public key. The DID document and card are served by HelixID or from the owner's own domain. This is the conformant choice, and the only one a self-hosted (open-source) server offers.
 
-Both are supported. See [Installation & Modes](./installation-and-modes.md#choosing-key-custody).
+See [Installation & Modes](./installation-and-modes.md#choosing-key-custody). In the console, the agent's DID is shown as its *passport*, a capability attestation as a *base visa*, and a grant as a *service visa*.
 
 ### AI Agent
 
@@ -101,12 +102,9 @@ The agent signs each MCP request and puts the proof in the request's `_meta`. Th
 ```typescript
 import { HelixCustodialSigner, kyaos } from '@helixid/sdk-js'
 
-// Helix-held key (the default): HelixID signs when the agent asks.
-const signer = new HelixCustodialSigner({
-  apiUrl: 'https://api.helixid.dev',
-  did: process.env.AGENT_DID!,
-  apiKey: process.env.HELIX_API_KEY!, // this agent's API key
-})
+// Helix-held key (the hosted default): HelixID signs when the agent asks.
+// Reads HELIX_AGENT_DID and HELIX_API_KEY (this agent's API key).
+const signer = new HelixCustodialSigner()
 
 // One proof per request, for this service only.
 const request = await kyaos.withRequestProof(
@@ -121,15 +119,11 @@ const request = await kyaos.withRequestProof(
 <TabItem value="py" label="Python">
 
 ```python
-import os
 from helix_sdk import HelixCustodialSigner, kyaos
 
-# Helix-held key (the default): HelixID signs when the agent asks.
-signer = HelixCustodialSigner(
-    os.environ["AGENT_DID"],
-    api_url="https://api.helixid.dev",
-    api_key=os.environ["HELIX_API_KEY"],  # this agent's API key
-)
+# Helix-held key (the hosted default): HelixID signs when the agent asks.
+# Reads HELIX_AGENT_DID and HELIX_API_KEY (this agent's API key).
+signer = HelixCustodialSigner()
 
 # One proof per request, for this service only.
 request = kyaos.with_request_proof(
@@ -143,7 +137,7 @@ request = kyaos.with_request_proof(
 </TabItem>
 </Tabs>
 
-An agent that holds its own key builds the signer with `EnvSigner` instead. Nothing else changes. When the agent acts under a grant, it passes the grant's chain as `chain`.
+An agent that holds its own key builds the signer with `EnvSigner` instead, which reads `HELIX_AGENT_DID` and `HELIX_SIGNING_KEY`. Nothing else changes. To act for a user, the agent sends the call through `kyaos.consent.callWithConsent` (`call_with_consent` in Python): it runs the consent loop and carries the grant. See [Acting for a user](./installation-and-modes.md#acting-for-a-user).
 
 ### Service Provider
 

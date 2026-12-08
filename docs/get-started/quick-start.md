@@ -47,12 +47,20 @@ pip install helixid-sdk-py                     # the agent
 pip install "helixid-sdk-py[mcp-middleware]"   # the service
 ```
 
+The SDK needs Python 3.9 or later; the `mcp-middleware` extra needs 3.10 or later.
+
 </TabItem>
 </Tabs>
 
 ### Step 2 — Create an agent
 
-Create the agent in the console at [app.helixid.dev](https://app.helixid.dev). A new account uses a **Helix-held key with Helix hosting** by default: HelixID keeps the agent's key, signs when the agent asks, and serves the agent's DID document and Entity Card. The agent needs its DID and an API key. An API key is tied to one agent: it can only sign for that agent.
+Create the agent in the hosted console at [app.helixid.dev](https://app.helixid.dev):
+
+1. Sign up and verify your email. Until the email is verified, the console and the API refuse everything else (`EMAIL_NOT_VERIFIED`).
+2. Enroll an agent and give it its scopes. The console calls the agent's DID its *passport* and each scope's capability attestation a *base visa*. The key choice starts on **Helix-held key with Helix hosting**, the hosted default: HelixID keeps the agent's key, signs when the agent asks, and serves the agent's DID document and Entity Card.
+3. On the **API keys** page, create a key for that agent. Each key belongs to one agent or one service, and an agent's key can only sign for that agent. The key is shown once.
+
+Where the agent runs, set `HELIX_AGENT_DID` to the agent's DID and `HELIX_API_KEY` to its API key.
 
 To hold the key yourself instead, see [Choosing key custody](./installation-and-modes.md#choosing-key-custody).
 
@@ -66,11 +74,8 @@ The agent signs a proof for each request and puts it in the MCP request's `_meta
 ```typescript
 import { HelixCustodialSigner, kyaos } from '@helixid/sdk-js'
 
-const signer = new HelixCustodialSigner({
-  apiUrl: 'https://api.helixid.dev',
-  did: process.env.AGENT_DID!,
-  apiKey: process.env.HELIX_API_KEY!, // this agent's API key
-})
+// Reads HELIX_AGENT_DID and HELIX_API_KEY; signs at https://api.helixid.dev
+const signer = new HelixCustodialSigner()
 
 const serviceDid = 'did:web:orders.example.com' // the DID of the service being called
 const request = await kyaos.withRequestProof(
@@ -91,15 +96,11 @@ await fetch('https://orders.example.com/mcp', {
 <TabItem value="py" label="Python">
 
 ```python
-import os
 import requests
 from helix_sdk import HelixCustodialSigner, kyaos
 
-signer = HelixCustodialSigner(
-    os.environ["AGENT_DID"],
-    api_url="https://api.helixid.dev",
-    api_key=os.environ["HELIX_API_KEY"],  # this agent's API key
-)
+# Reads HELIX_AGENT_DID and HELIX_API_KEY; signs at https://api.helixid.dev
+signer = HelixCustodialSigner()
 
 service_did = "did:web:orders.example.com"  # the DID of the service being called
 request = kyaos.with_request_proof(
@@ -153,9 +154,9 @@ app = HelixMcpGate(
 </TabItem>
 </Tabs>
 
-The gate verifies in the service's own process. It resolves the agent's DID document and Entity Card, and checks the proof, the agent's credentials and their revocation status. The HelixID API is not asked per call.
+The gate verifies in the service's own process. It resolves the agent's DID document and Entity Card, and checks the proof, the agent's capability attestations and their revocation status. The HelixID API is not asked per call.
 
-This path has the agent acting on its own credentials. To act for a **user**, the agent needs that user's grant — see [Delegation & Grants](../concepts/delegation.md), or run the consent demo below.
+This path has the agent acting on its own capability attestations. To act for a **user**, the agent needs that user's grant. A tool that needs one answers `needs_authorization` with a link; the user approves on Helix's consent page, and the agent calls again with the grant. `kyaos.consent.callWithConsent` runs that loop for you — see [Acting for a user](./installation-and-modes.md#acting-for-a-user), or run the consent demo below.
 
 ## The two Docker demos
 
