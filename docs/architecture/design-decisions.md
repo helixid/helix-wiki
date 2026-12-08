@@ -8,21 +8,19 @@ description: The architectural decisions behind HelixID and the reasoning record
 
 # Design Decisions
 
-HelixID keeps an append-only decision log in the code repository at [`docs/decisions.md`](https://github.com/helixid/helixid/blob/main/docs/decisions.md). Every new dependency, significant architectural decision, and deviation from the project constitution is recorded there. Entries are never deleted or modified.
+The `helixid` code repository keeps an append-only decision log. New dependencies, significant architectural decisions and deviations from the project constitution are recorded there, and entries are never deleted or modified.
 
-This page summarizes the decisions that shape what you see in the API. For the full reasoning and the alternatives that were rejected, read the log.
-
-Some early decisions have since been replaced. They stay on this page, marked **Superseded** with the date and what replaced them, because the reasoning is still part of the record. The log itself was last extended in September 2026; the later changes noted here are recorded in the [`@helixid/core` changelog](https://github.com/helixid/helix-core/blob/main/CHANGELOG.md) and in the proposal documents beside the log.
+This page summarizes the decisions that shape what you see in the API, as the code stands now. Some early decisions have since been replaced. They stay on this page, marked **Superseded** with what replaced them, because the reasoning is still part of the record. Later changes are recorded in the [`@helixid/core` changelog](https://github.com/helixid/helix-core/blob/main/CHANGELOG.md).
 
 ## Trust and cryptography
 
 ### Bitstring Status List for revocation
 
-Revocation uses W3C StatusList2021 — a gzip-compressed, base64url-encoded bitstring.
+Revocation uses the W3C Bitstring Status List v1.0: a gzip-compressed, base64url-encoded bitstring. Each issuer DID has its own list, signed by that issuer. An issuer that holds its own key signs its own list; an unsigned current list is answered with 503 and read as revoked.
 
-**Why:** privacy-preserving (verifiers cannot tell which VC is being checked from the index alone), cacheable (verifiers can hold the list and check without a per-credential call), and standard.
+**Why:** privacy-preserving (verifiers cannot tell which credential is being checked from the index alone), cacheable (verifiers can hold the list and check without a per-credential call), and standard.
 
-**Rejected:** a simple revocation registry listing revoked `vcId`s — it leaks which VCs have been revoked and requires a per-VC network call to check. See [Revocation](../concepts/revocation.md).
+**Rejected:** a simple revocation registry listing revoked credential ids — it leaks which credentials have been revoked and requires a per-credential network call to check. See [Revocation](../concepts/revocation.md).
 
 ### Only `@noble/curves` and `@noble/hashes` for cryptography
 
@@ -50,40 +48,66 @@ Agents do not use a wallet file. An agent's key is either held by HelixID or hel
 
 ### Key custody is a choice
 
-`@helixid/core` 2.0.0 (September 2026) made the server hold every agent's key. `@helixid/core` 4.0.0 made custody a choice again, per agent and per service.
+`@helixid/core` 2.0.0 made the server hold every agent's key. `@helixid/core` 4.0.0 made custody a choice again, per agent and per service, and 5.0.0 made a Helix-held key the built-in default.
 
-- **Helix-held key with Helix hosting.** The default for a new account. HelixID generates the key and stores it encrypted with AES-256-GCM. The agent signs through `POST /v1/agents/{did}/sign`, using `HelixCustodialSigner`.
-- **Own key.** The key is generated on the agent's host by `helix init`. HelixID only ever sees the public key. The agent signs locally with `EnvSigner`, and can host its DID document and card on its own domain.
+- **Helix-held key with Helix hosting.** The default on the hosted service, and preselected in its console. HelixID generates the key and stores it encrypted with AES-256-GCM. The agent signs through `POST /v1/agents/{did}/sign`, using `HelixCustodialSigner`. Agents and services set up this way are labelled `custody: helix` and are kept out of every conformance claim.
+- **Own key.** The key is generated on the agent's host by `helix init`. HelixID only ever sees the public key. The agent signs locally with `EnvSigner`, and can host its DID document and card on its own domain. This is the conformant choice.
+- **The open-source server** holds no agent keys. It supports only an agent-held key, defaults to it on Helix hosting, and refuses `keyCustody: 'helix'` and the `/sign` routes with 400 `CUSTODY_HELIX_UNAVAILABLE`.
 
-**What it changes:** application code is the same in both. Only the line that builds the signer differs. A verifier treats both the same way.
+**What it changes:** application code is the same in both. Only the line that builds the signer differs. A verifier accepts proofs from both.
 
 **Consequences:** for a Helix-held key, HelixID is a custodian, and the key that encrypts the key store is a critical secret. See [Environment & Configuration](../self-hosting/configuration.md#key-custody).
 
 **Replaces:** the agent wallet decision above.
 
-### Delegation is agent-signed (Option A)
+### Helix never signs the first link
 
-:::note[Superseded in part]
-The statement "there is no API delegation endpoint" is no longer true. A grant is a chain of signed hops: `POST /v1/grants` issues the root hop and `POST /v1/grants/:id/hops` delegates further. What survives: a delegated hop is still signed with the *delegating agent's* key, and verifiers still enforce chain integrity and scope subsetting from the chain the request carries. An agent that holds its own key signs the hop itself. The original record follows.
+:::note[Superseded]
+The first record here said there is no API delegation endpoint; a later version added `POST /v1/grants`, where Helix signed the root of a chain. That route is removed. What survives from both: a link is signed by whoever delegates, and verifiers enforce chain integrity and scope subsetting from the chain the request carries.
 :::
 
-Agent A signs a child VC locally; verifiers enforce chain integrity, scope subsetting, and max depth from the chain itself. There is no API delegation endpoint.
+A chain starts in one of two ways:
 
-**Why:** requiring an issuer round trip to delegate would put the issuer on the hot path of every agent-to-agent hand-off — the coupling HelixID exists to remove. See [Delegation](../concepts/delegation.md).
+- **At consent.** The user approves on Helix's consent page, and the grant is signed with the user's own key.
+- **With a hand-off.** An agent signs a link to another agent itself (`kyaos.handOff()`). It claims a status entry on its own list (`POST /v1/status-list/entries`), signs the link, and sends Helix a copy (`POST /v1/status-list/links`). Helix stores the copy only if the first link names the agent itself as `onBehalfOf`, with `issuerType: 'agent'`.
 
-**As it stands today:** each hop gets its own status-list entry. Revoking a hop (`DELETE /v1/grants/:id`) revokes every hop below it and leaves the hops above untouched. Delegation still involves no call to any third party at use time.
+Every link says who it acts for (`onBehalfOf`) and who signed it (`issuerType`: `user` or `agent`). `POST /v1/grants/:id/hops` still adds a link under a stored one, for an agent whose key Helix holds.
 
-### Separate credentials for identity, scopes and grants
+**Why:** an issuer that signs the start of every chain is an authority over every chain. With the user or the agent signing, the chain's authority comes from the party that has it. Delegation also needs no issuer round trip at use time. See [Delegation](../concepts/delegation.md).
 
-An agent's authority does not come from one issuer. Since `@helixid/core` 4.0.0 an agent holds one `AgentIdentityCredential` and one `CapabilityAttestationCredential` per scope, and a grant is a separate chain of signed hops for one service. The identity credential is issued by the agent's account DID, the `controller` named in its DID document. See [Who Issues What](../concepts/two-issuer-model.md).
+**As it stands today:** each link gets its own status-list entry. Revoking a link (`DELETE /v1/grants/:id`) revokes every link below it and leaves the links above untouched.
 
-**Replaces:** the earlier pair of `HelixAgentCredential` and `DelegationGrantCredential`, and the service delegation-grant routes, which were removed in 4.0.0.
+### No identity credential
+
+Since `@helixid/core` 5.0.0 an agent has no identity credential. An agent is its DID, its capability attestations, and the grants given to it. It holds one `CapabilityAttestationCredential` per scope, signed by its account: the `controller` named in its DID document. Each attestation carries the agent's delegation depth limit (`maxDelegationDepth`, 0 to 5). Helix's own key signs no credential of an account's agent; it signs its own notices, such as revocation signals. See [Who Issues What](../concepts/two-issuer-model.md).
+
+**Replaces:** the `AgentIdentityCredential` of `@helixid/core` 4.x, and before it the pair of `HelixAgentCredential` and `DelegationGrantCredential` with the service delegation-grant routes.
+
+### Consent is one grant, signed by the user, never renewed
+
+Helix runs no end-user login. The service signs its user in and sends them to Helix's consent page with a single-use consent pass. The user sees the scopes asked for, can untick any of them, and picks how long the grant lasts: 5 minutes, 1 hour, 1 day, 7 days, 30 days, or the service's own limit. Helix signs one grant with a key it keeps for that user, valid exactly that long. When it ends, the agent asks again; there is no renewal. Withdrawing the consent revokes the grant.
+
+A consent request for a scope the agent holds no capability attestation for is refused (403 `CONSENT_GRANT_SCOPE_NOT_ALLOWED`).
+
+**Replaces:** service-signed consent grants, and consent renewal (`POST /v1/consent/renewals`), both removed.
 
 ### A proof per request, not a presentation
 
-Since `@helixid/core` 4.0.0 there are no Verifiable Presentations. An agent signs a proof for each request. The proof is bound to one request body and one service, carries a nonce, and lives 60 seconds at most. The verifier accepts each nonce once.
+Since `@helixid/core` 4.0.0 there are no Verifiable Presentations. An agent signs a KYA-OS request proof for each call and puts it in the MCP request's `_meta["org.kya-os/request-proof"]`, with the chain in `_meta["org.kya-os/delegation-chain"]` when it acts for someone. The proof is bound to one request body and one service, carries a nonce, and lives 60 seconds at most. The verifier accepts each nonce once.
 
 **Why:** a presentation was a short-lived bearer credential: it could be presented again until it expired. A per-request proof cannot be reused for a second call or a different body.
+
+**Replaces:** the Helix VP and its carriers (`X-Helix-VP`, `_meta["x-helix-vp"]`), and `POST /v1/vp/verify`.
+
+### No session-token bridge
+
+The API issues no session tokens. The route that issued them, `POST /v1/vp/verify`, went with the VP. Only `GET /v1/sessions/public-key` remains, serving a key generated when the process starts.
+
+**Why:** a session token would carry the authority of one verified call to later calls. Each call carries its own proof instead.
+
+### One agent registry, with no public or private split
+
+There is one agent registry, run by Helix. An owner chooses "Make discoverable" when creating an agent (on by default) to list it there. Being listed gates no access: whether an agent or a service can be reached is up to the network it is hosted on. There is no service registry; an agent gets a service's URL from its user or its configuration and trusts the DID the service publishes at `/.well-known/mcp`.
 
 ### The verification claim, stated precisely
 
@@ -143,15 +167,13 @@ Note that the decision log contains an earlier entry favouring a server-grade da
 
 ### Postgres as the default adapter, behind storage drivers
 
-Drafted September 2026 in [`decision-storage-driver-pattern.md`](https://github.com/helixid/helixid/blob/main/docs/decision-storage-driver-pattern.md).
-
 `HELIX_STORAGE_ADAPTER` accepts `sqlite` or `postgres` and defaults to `postgres`; the default changed in `@helixid/core` on 16 October 2026. Each repository delegates to a per-backend storage driver, so the repository classes carry no backend branching.
 
 **Why:** with SQLite as the silent default, a deployment or CI job that set a Postgres `DATABASE_URL` but forgot the adapter variable ran on SQLite without anyone noticing. Defaulting to Postgres makes that case fail at startup, asking for `DATABASE_URL`, instead of quietly running on the wrong backend. The driver pattern makes adding a backend a matter of one new driver per repository rather than a new branch in every method.
 
 **Consequences:** SQLite remains fully supported and is still the simplest way to self-host — one process, no external infrastructure — but you must now ask for it with `HELIX_STORAGE_ADAPTER=sqlite`. Enrollment-token burning is the write that most needs real transactional guarantees; size your storage choice to your write concurrency.
 
-**Caching:** in-process L1 is the default. `HELIX_CACHE_ADAPTER=redis` adds a shared L2 for DID records and the hosted status list. See [Performance & Caching](./performance-and-caching.md).
+**Caching:** in-process L1 is the default. `HELIX_CACHE_ADAPTER=redis` adds a shared L2 for DID records and for status lists that issuers signed themselves. See [Performance & Caching](./performance-and-caching.md).
 
 ## Related analyses
 

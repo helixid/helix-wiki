@@ -28,10 +28,10 @@ A compromised issuer key is not one bad credential — it is the ability to mint
 
 This is your deployment's incident, not a HelixID vulnerability, but the mechanics are worth knowing in advance:
 
-1. **Rotate the issuer key** and republish the DID document. Verifiers pick up the new key as their DID cache expires — 5 minutes for `did:web`, 15 for `did:hedera`.
-2. **Revoke affected credentials** by flipping their status-list bits. Revoking an issuer-backed root also invalidates every [delegated child](../concepts/delegation.md) derived from it.
-3. **Expect a staleness window.** Verifiers caching the old DID document or status list will keep accepting the compromised key until their TTLs expire. This is the trade-off documented in [Performance & Caching](../architecture/performance-and-caching.md) — cache TTLs are the dial that bounds it.
-4. **Check the audit log.** `GET /v1/audit-log` reconstructs what was presented and accepted during the exposure window, including refusals.
+1. **Rotate the key** and republish the DID document. For an agent or service key, `POST /v1/<agents|services|owners>/:did/keys/rotate` keeps both keys in the DID document for an overlap (`KEY_ROTATION_OVERLAP_SECONDS`, 24 hours by default); `keys/revoke` retires a key at once, and an ancestor issuer of the agent's delegations may also revoke it. The verifier's default resolver keeps no copy of a DID document, so it reads the new one at its next resolution. Anything that honours HTTP caching may serve the old document until it expires: 300 seconds for documents Helix hosts, 3600 seconds for the Helix issuer's `/.well-known/did.json`.
+2. **Revoke affected credentials.** `POST /v1/revocations` and `DELETE /v1/grants/:id` revoke a credential and every [delegated link](../concepts/delegation.md) below it; `POST /v1/vcs/:vcId/revoke` revokes one credential only. Revoking an agent (`POST /v1/agents/:did/revoke`) revokes its capability attestations, every link it issued, and its DID.
+3. **Expect a staleness window.** A verifier's status cache keeps a list for up to 300 seconds by default (60 for high-privilege scopes), unless a revocation signal clears it; tools that require `L3` read the list live. This is the trade-off documented in [Performance & Caching](../architecture/performance-and-caching.md) — cache TTLs are the dial that bounds it.
+4. **Check the audit log.** `GET /v1/audit-log` shows what was verified and accepted during the exposure window, including refusals.
 
 Keeping the issuer key in a KMS or HSM is what makes step 1 survivable. See the [Security Model](./security-model.md#key-custody).
 

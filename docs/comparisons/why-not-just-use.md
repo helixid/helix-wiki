@@ -24,14 +24,14 @@ It does not travel. When your agent calls a partner's API, the partner cannot ch
 | --- | --- | --- |
 | Who can verify it | Services registered with the same identity provider | Any service, from the agent's public DID document and Entity Card |
 | Crossing to another company | Federation set up between the two, per pair | No federation; the service decides which issuers it accepts |
-| Who grants access at the destination | The caller's identity provider, by policy | The user, at the destination service |
+| Who grants access at the destination | The caller's identity provider, by policy | The user, for that one service, in a grant signed with the user's key |
 | Checking a request | Token issued or introspected by the caller's provider | Signature checks against static documents |
 
 ## "OAuth/JWT already does this"
 
 OAuth authenticates **users to services**. It was not designed for autonomous agents that spawn sub-agents, cross organizational boundaries, and need delegation chains that a third party can verify without calling back to the issuer.
 
-JWT claims are custom per system — there's no standard way for Service C to verify that Agent B was delegated authority from Agent A by Organization X without calling Organization X's token server. A HelixID credential carries its own proof: verifying it needs the issuer's public key and its revocation bitstring — static documents that cache or sit on a CDN — never a live call to the issuer asking whether this request should go through.
+JWT claims are custom per system — there's no standard way for Service C to verify that Agent B was delegated authority from Agent A by Organization X without calling Organization X's token server. A HelixID request carries its own proof and its chain: verifying it needs each signer's public key and its revocation bitstring — published documents a verifier can cache and revalidate — never a live call to the issuer asking whether this request should go through.
 
 ### Where each one actually wins
 
@@ -47,7 +47,7 @@ The honest summary: **HelixID's advantage is in cross-organization calls and del
 
 ### On "no pre-wiring needed"
 
-A more precise claim than it is sometimes given: HelixID enables identity proof *without pre-wired bilateral federation*. It does not eliminate the need for organizations to trust each other. It shifts that trust from **infrastructure** (metadata exchange, certificate swapping) to **policy** (an allowlist, or a shared registry). Org A and Org B still have to decide to trust each other — they just don't have to build a pipe first. See [Self-Hosted vs Cloud](../self-hosting/self-hosted-vs-cloud.md#the-trust-model-question-a-hosted-service-would-answer).
+A more precise claim than it is sometimes given: HelixID enables identity proof *without pre-wired bilateral federation*. It does not eliminate the need for organizations to trust each other. It shifts that trust from **infrastructure** (metadata exchange, certificate swapping) to **policy** (the issuers each service chooses to accept). Org A and Org B still have to decide to trust each other — they just don't have to build a pipe first. See [Self-Hosted vs Cloud](../self-hosting/self-hosted-vs-cloud.md#the-trust-model-question-a-hosted-service-would-answer).
 
 ## "API keys + RBAC is fine"
 

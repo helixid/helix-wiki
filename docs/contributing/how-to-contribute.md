@@ -49,7 +49,7 @@ For anything beyond a small fix, open an issue or a [GitHub Discussion](https://
 
 Which repository to clone depends on what you are changing — see [Project Structure](../get-started/project-structure.md#which-repository-does-my-change-belong-in).
 
-The Node repositories need Node `^20.19.0 || >=22.12.0` (20.0–20.18 will not work) and pnpm 9 or later; `corepack enable` picks up the pinned `pnpm@9.15.2`. Each has an `.nvmrc`. Bootstrap is the same in all of them:
+The Node repositories need Node `^20.19.0 || >=22.12.0` (20.0–20.18 will not work) and pnpm 9 or later; in `helixid`, `helix-core` and `helix-sdk-js`, `corepack enable` picks up the pinned `pnpm@9.15.2`. Each has an `.nvmrc`. Bootstrap is the same in all of them:
 
 ```bash
 pnpm install

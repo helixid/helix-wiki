@@ -8,32 +8,33 @@ description: The components of a HelixID deployment, the agent lifecycle end to 
 
 # System Overview
 
-A HelixID deployment has a small number of moving parts.
+HelixID runs in two forms. The open-source server, [`helixid`](https://github.com/helixid/helixid), is built on [`@helixid/core`](../sdk/core.md), and you run it yourself. The hosted service runs the same core with accounts on top: its API is at `https://api.helixid.dev` and its console at `https://app.helixid.dev`. See [Self-Hosted vs Cloud](../self-hosting/self-hosted-vs-cloud.md).
 
 | Component | What it is | Required? |
 | --- | --- | --- |
-| HelixID server ([`helixid`](https://github.com/helixid/helixid), built on `@helixid/core`) | The API — agents, services, credentials, grants, consent, key custody, status lists, `did:web` hosting, audit log | Yes |
-| SDK — [`@helixid/sdk-js`](../sdk/sdk-js.md) or [`helixid-sdk-py`](../sdk/sdk-py.md) | Inside the agent: the signers and the request proof | Yes |
-| The gate — [`@helixid/mcp-middleware`](../integrations/mcp.md) or `helix_mcp_middleware` | Inside the service: verifies every call in-process | Yes, for a service |
+| HelixID server: the open-source [`helixid`](https://github.com/helixid/helixid) on `@helixid/core`, or the hosted service | The API: agents, services, capability attestations, grants, consent, key custody, status lists, `did:web` hosting, audit log | Yes |
+| SDK: [`@helixid/sdk-js`](../sdk/sdk-js.md) or [`helixid-sdk-py`](../sdk/sdk-py.md) | Inside the agent: the signers and the request proof | Yes |
+| The gate: [`@helixid/mcp-middleware`](../integrations/mcp.md), or `helix_mcp_middleware` in `helixid-sdk-py` | Inside the service: verifies every call in the service's own process | Yes, for a service |
 | Framework adapters | [LangChain](../integrations/langchain.md), [CrewAI](../integrations/crewai.md) | Optional |
-| [Console](../self-hosting/console.md) | Operator web UI — agents, onboarding, audit trail | Optional |
-| [`@helixid/cli`](../sdk/cli.md) / [`@helixid/mcp-server`](../sdk/mcp-server.md) | Operator tooling, including `helix init` for agents that hold their own key | Optional |
+| [Console](../self-hosting/console.md) | Web UI: agents, onboarding, audit trail. The hosted console adds accounts, services, connections and API keys | Optional |
+| [`@helixid/cli`](../sdk/cli.md) / [`@helixid/mcp-server`](../sdk/mcp-server.md) | Tooling: `helix init` for agents that hold their own key, and local wallet, DID and status-list commands | Optional |
 
 ## Agent lifecycle, end to end
 
 ```
 1. Agent created
-   └── The owner chooses the scopes and how the key is held:
-       a Helix-held key (the default), or the agent's own key
-   └── The agent gets a DID, one AgentIdentityCredential and one
-       CapabilityAttestationCredential per scope
-   └── The credentials are published on its Entity Card (card.json),
-       reachable from its DID document
+   └── The owner chooses the scopes, how deep the agent may delegate
+       (maxDelegationDepth, 0–5), and how its key is held
+   └── The agent gets a DID and one capability attestation per scope,
+       signed by its account (the controller in its DID document)
+   └── Its Entity Card (card.json), reachable from its DID document,
+       lists its capabilities
 
-2. Grant (only when the agent acts under one)
-   └── The party the agent acts for issues a root hop for one service,
-       or a user approves through the consent link
-   └── An agent can pass part of it on as a further hop
+2. Grant (only when the agent acts for someone)
+   └── A user approves on Helix's consent page: one grant, signed
+       with the user's key, for one agent at one service
+   └── Or an agent signs a hand-off to another agent itself
+   └── An agent can pass part of a grant on as a further link
 
 3. Agent signs a request proof
    └── kyaos.withRequestProof(call, signer, { audience, chain? })
@@ -42,16 +43,19 @@ A HelixID deployment has a small number of moving parts.
 
 4. Agent calls the service
    └── A normal MCP JSON-RPC tools/call, POSTed to the service's /mcp,
-       with the proof (and the chain) in _meta
+       with the proof in _meta["org.kya-os/request-proof"]
+       (and the chain in _meta["org.kya-os/delegation-chain"])
 
 5. Service verifies — the gate, in the service's own process
    ├── Resolves the agent's DID document and Entity Card
    ├── The request proof: signature, audience, request body, nonce, window
-   ├── The attestations, and each hop of the grant
+   ├── The capability attestations, and each link of the grant
    └── Revocation status → effective scopes
 
 6. Decision → the gate checks the scopes the tool needs:
-   allowed (the tool runs) or denied (an error and a reason code)
+   allowed (the tool runs), needs_authorization (a signed caller
+   with no grant gets a link to ask the user), or denied
+   (an error and a reason code)
 
 7. Audit → the gate sends the decision to the audit log by itself —
    refusals included
@@ -63,11 +67,13 @@ Step 5 does not call the HelixID API. It is never a call to the agent's issuer a
 
 Three separations do the real work:
 
-- **The agent's owner decides its scopes.** Only the owner decides what an agent is attested for and how deep it may delegate. An agent cannot grant itself authority.
-- **Consent belongs to the user.** A user's approval is a grant for one agent at one service. See [Who Issues What](../concepts/two-issuer-model.md).
+- **The agent's owner decides its scopes.** Only the owner decides what an agent is attested for and how deep it may delegate. An agent cannot grant itself authority. A consent request for a scope the agent holds no capability attestation for is refused.
+- **Consent belongs to the user.** A user's approval is one grant for one agent at one service, signed with the user's key. Helix never signs the first link of a chain. See [Who Issues What](../concepts/two-issuer-model.md).
 - **The service owns the decision.** Verification returns facts — who is calling, with what scopes. Whether that is enough for this tool is the service's scope map.
 
-Where the agent's private key lives is a choice. With a Helix-held key, the default, HelixID keeps it and signs when the agent asks. With its own key, the agent holds it and HelixID never sees it. See [Security Model](../security/security-model.md#key-custody).
+Where the agent's private key lives is a choice. On the hosted service a Helix-held key is the default: HelixID keeps it and signs when the agent asks. With its own key, the agent holds it and HelixID never sees it. The open-source server supports only agents that hold their own key. See [Security Model](../security/security-model.md#key-custody).
+
+On the hosted service, Helix can also link an agent to a user's account at another service, GitHub first. See [Connections](../concepts/connections.md).
 
 ## Major flows
 
@@ -88,40 +94,55 @@ Each of these maps to concrete surfaces in the [SDK](../sdk/sdk-js.md), [HTTP AP
 | Step | Surfaces |
 | --- | --- |
 | Create a service | `POST /v1/services` |
-| Ask for consent | The gate answers `needs_authorization` with a consent link and a resume token |
-| Retry | The agent retries with the resume token |
+| Ask for consent | The gate answers `needs_authorization` with a link to the service's own login page and a resume token |
+| Send the user to Helix | The service signs a consent request (`POST /v1/consent/requests`), signs its user in, and sends them to `GET /consent/:id` with a single-use consent pass |
+| Find the grant | `GET /v1/consent/requests/:id`, `POST /v1/consent/grants`, `POST /v1/consent/challenges` |
+| Retry | The agent retries with the resume token and the grant |
+| Withdraw | `POST /v1/consent/withdrawals` |
+
+On the agent side, `kyaos.consent.callWithConsent()` and `helixTransport()` run this flow.
 
 ### 3. Grants and delegation
 
 | Step | Surfaces |
 | --- | --- |
 | Allow delegation | `maxDelegationDepth` on the agent |
-| Issue the root hop | `POST /v1/grants` |
-| Delegate further | `POST /v1/grants/:id/hops` |
+| Start a chain at consent | The consent flow above: the user's key signs the first link |
+| Start a chain with a hand-off | `kyaos.handOff()` / `hand_off()`: claims a status entry (`POST /v1/status-list/entries`), signs the link, sends Helix a copy (`POST /v1/status-list/links`) |
+| Delegate further for an agent with a Helix-held key | `POST /v1/grants/:id/hops` |
 | Read a chain | `GET /v1/grants/:id/chain` |
-| Revoke, with every hop below | `DELETE /v1/grants/:id` |
+| Revoke, with every link below | `DELETE /v1/grants/:id` |
 
 ### 4. Revocation
 
 | Step | Surfaces |
 | --- | --- |
-| Revoke a credential | `POST /v1/vcs/:vcId/revoke`, `HelixClient.revokeVC()`, `helix revoke` |
+| Revoke a credential, as its issuer or an ancestor issuer | `POST /v1/revocations` with a signed request (cascades to every link below) |
+| Revoke one credential by id | `POST /v1/vcs/:vcId/revoke`, `HelixClient.revokeVC()` (no cascade) |
 | Revoke a grant | `DELETE /v1/grants/:id` |
+| Revoke one scope of an agent | `DELETE /v1/agents/:did/attestations/:capability` |
+| Revoke an agent | `POST /v1/agents/:did/revoke`: its capability attestations, every link it issued, and its DID. On the hosted service it also ends all its connections |
 | Check status | `GET /v1/vcs/:vcId/status`, `HelixClient.checkVCStatus()` |
-| Publish/read status list | `GET /v1/status-list/:listId`, `POST /v1/status-list`, `HelixClient.getStatusList()`, `helix status-list create` |
+| Read a status list | `GET /v1/status-list/:listId`, `HelixClient.getStatusList()` |
+| Hear about revocations | `GET /v1/events/revocations` (Server-Sent Events), or webhook push |
+
+An issuer that keeps its own status list in a local wallet uses `helix status-list create` and `helix revoke` on that file.
 
 ### 5. DID lifecycle
 
 | Step | Surfaces |
 | --- | --- |
-| Create DID | `POST /v1/dids`, `HelixClient.createDID()`, `helix did create` |
+| Create DID | `POST /v1/dids`, `HelixClient.createDID()` |
 | Resolve DID | `GET /v1/dids/:did`, `HelixClient.resolveDID()` |
 | Add / remove service endpoint | `POST /v1/dids/:did/services`, `DELETE /v1/dids/:did/services/:endpointId` |
 | Deactivate DID | `POST /v1/dids/:did/deactivate`, `HelixClient.deactivateDID()` |
+| Create an issuer DID in a local wallet | `helix did create` |
+
+Writes need the admin key on the open-source server, and the owning account on the hosted service.
 
 ### 6. User DID challenge verification
 
-`POST /v1/challenges` issues a challenge for a user DID; the user signs it; `POST /v1/challenges/:challengeId/verify` confirms the signature. SDK: `HelixClient.requestUserChallenge()` and `verifyUserChallenge()`.
+`POST /v1/challenges` issues a challenge for a user DID; the user signs it; `POST /v1/challenges/:challengeId/verify` confirms the signature. SDK: `HelixClient.requestUserChallenge()` and `verifyUserChallenge()`. `@helixid/core`'s server and the open-source server serve these routes; the hosted service does not.
 
 ## Standards foundation
 

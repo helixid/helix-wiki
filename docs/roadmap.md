@@ -18,17 +18,16 @@ Packages are versioned independently. Security patches are provided for the late
 
 | Package | Current release |
 | --- | --- |
-| `@helixid/core` (npm) | 4.1.0 |
-| `@helixid/sdk-js` (npm) | 1.0.1 |
-| `@helixid/mcp-middleware` (npm) | 1.0.0 |
-| `@helixid/mcp-server` (npm) | 0.2.3 |
-| `@helixid/langchain` (npm) | 1.0.0 |
-| `@helixid/widget` (npm) | 0.3.1 |
-| `@helixid/cli` (npm) | 0.4.1 |
+| `@helixid/core` (npm) | 6.0.1 |
+| `@helixid/sdk-js` (npm) | 3.2.0 |
+| `@helixid/mcp-middleware` (npm) | 3.0.0 |
+| `@helixid/mcp-server` (npm) | 0.2.5 |
+| `@helixid/langchain` (npm) | 1.0.2 |
+| `@helixid/cli` (npm) | 0.5.1 |
 | `@helixid/did-hedera` (npm) | 0.2.2 |
-| `helixid-sdk-py` (PyPI) | 3.1.0 |
+| `helixid-sdk-py` (PyPI) | 5.0.0 |
 
-*Versions as of November 2026. The registries are authoritative.*
+*Versions as of December 2026. The registries are authoritative.*
 
 ## Phase 1 — Foundation
 
@@ -41,16 +40,17 @@ Packages are versioned independently. Security patches are provided for the late
 - [x] `did:web` mode (default), with per-agent and per-service DID documents
 - [x] W3C Bitstring Status List revocation
 - [x] Operator Console — agents, onboarding, audit trail
-- [x] Agent credentials — one identity credential and one attestation per scope, published on the agent's Entity Card
-- [x] Grants — a chain of signed hops per service, with agent-to-agent delegation and chain verification
-- [x] User consent — a tool that needs it answers `needs_authorization` with a consent link
-- [x] **Key custody as a choice** — a Helix-held key with Helix hosting (the default for a new account), or the agent's own key
-- [x] **Per-request proofs** — every call is signed by the agent and verified in the service's own process
+- [x] Agent credentials — no identity credential: an agent is its DID, one capability attestation per scope signed by its account (each carrying its `maxDelegationDepth`, 0–5), and the grants given to it. Its capabilities are listed on its Entity Card.
+- [x] Grants — a chain of signed links per service, with agent-to-agent delegation and chain verification. Helix never signs the first link: a chain starts at user consent, or with a hand-off the agent signs itself (`kyaos.handOff()`).
+- [x] User consent — a tool that needs it answers `needs_authorization`; the service signs its user in and sends them to Helix's consent page, where the user picks a duration and can untick scopes. One grant per consent, signed with the user's key, never renewed. Scopes the agent holds no capability attestation for are refused.
+- [x] Revoking an agent — its capability attestations, every link it issued, and its DID, in one call
+- [x] **Key custody as a choice** — a Helix-held key with Helix hosting (the default on the hosted service), or the agent's own key (the conformant choice, and the only one on the open-source server)
+- [x] **Per-request proofs** — every call carries a KYA-OS request proof in its MCP `_meta`, signed by the agent and verified in the service's own process. Verifiable Presentations are removed.
 
 ### `did:hedera` anchored mode
 
 - [x] `@helixid/did-hedera` resolver — read DID documents from a public mirror node
-- [ ] <span className="helix-badge helix-badge--progress">In progress</span> Issuer-side `DID_METHOD=hedera` — agent onboarding anchors on Hedera; service enrollment and direct DID creation do not yet. See [`@helixid/did-hedera`](./sdk/did-hedera.md).
+- [ ] <span className="helix-badge helix-badge--progress">In progress</span> Issuer-side `DID_METHOD=hedera` — `POST /v1/dids` and the legacy token onboarding anchor on Hedera; agents and services created with a custody choice (`POST /v1/agents`, the console) get a `did:web`. See [`@helixid/did-hedera`](./sdk/did-hedera.md).
 
 ### Policy engine
 
@@ -69,7 +69,7 @@ Issued VCs reference a HelixID-specific context that is not yet hosted. Verifica
 - [x] **Repository split** — the SDKs and the console live in `helix-sdk-js`, `helix-sdk-py` and `helix-console`; the API layer lives in `helix-core`. See [Project Structure](./get-started/project-structure.md).
 - [x] **Server consolidated into `helixid/helixid`** — the self-hosted server you run, with `@helixid/core` as a dependency.
 - [x] **Demo applications migrated** — the consent and travel-concierge demos and the verifier scripts are in [`helixid/examples`](./examples/overview.md).
-- [x] **Packages republished after the split** — `@helixid/mcp` became `@helixid/mcp-middleware` and `@helixid/mcp-server`; `@helixid/widget` and `@helixid/core` are on npm.
+- [x] **Packages republished after the split** — `@helixid/mcp` became `@helixid/mcp-middleware` and `@helixid/mcp-server`; `@helixid/core` is on npm. The consent widget, `@helixid/widget`, has since been removed: consent runs on Helix's consent page.
 - [x] **Python SDK** — [`helixid-sdk-py`](./sdk/sdk-py.md) on PyPI, mirroring the JS/TS surface. Shared golden-vector fixtures keep the two SDKs' behaviour identical.
 - [x] **CrewAI integration** — [`helix_crewai`](./integrations/crewai.md), shipped inside `helixid-sdk-py`.
 - [x] **The MCP gate** — HelixID agents and OAuth 2.1 bearer tokens on one server, per-tool scopes, RFC 9728 protected-resource metadata, audit of every decision, sent by the gate itself. See [MCP](./integrations/mcp.md).
@@ -81,7 +81,8 @@ Issued VCs reference a HelixID-specific context that is not yet hosted. Verifica
 
 ## Phase 3 — Enterprise & Advanced
 
-- [ ] <span className="helix-badge helix-badge--progress">In progress</span> HelixID Cloud — a managed issuer, verifier and audit log. Not generally available.
+- [x] **HelixID Cloud** — the hosted service: API at `https://api.helixid.dev`, console at `https://app.helixid.dev`. Accounts with email verification, Helix-held or own keys, services, consent, API keys tied to one agent or service, the audit log, and an operator role. There is no billing.
+- [x] **Connections** on the hosted service — Helix links an agent to a user's GitHub account through Helix's GitHub App, with per-repository scopes, and narrows a fresh installation token on every exchange. JavaScript SDK only (`kyaos.connections`); `helixid-sdk-py` has no connections client. See [Connections](./concepts/connections.md).
 - [ ] <span className="helix-badge helix-badge--planned">Planned</span> Hosted trust registry, on top of HelixID Cloud
 - [ ] <span className="helix-badge helix-badge--planned">Planned</span> ZKP selective disclosure (ZK-SD-VCs) — prove a credential attribute without revealing every field. The architecture is designed to accommodate this; the implementation is a later phase.
 - [ ] <span className="helix-badge helix-badge--planned">Planned</span> ABAC policy engine
