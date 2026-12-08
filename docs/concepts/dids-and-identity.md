@@ -69,18 +69,26 @@ A service reads the card when it verifies a call. Cards and DID documents HelixI
 
 ## Who holds the key
 
-There are two choices.
+An agent makes two separate choices: who holds its private key (key custody), and who serves its passport's DID document and card (DID hosting). Any combination is allowed: a Helix-held key can sit behind a DID on your own domain, and an own key behind a DID HelixID serves.
+
+**Key custody**
 
 | | Helix-held key | Own key |
 | --- | --- | --- |
 | Private key | Kept by HelixID | Kept by the agent |
 | Signing | The agent asks HelixID: `POST /v1/agents/{did}/sign`, through `HelixCustodialSigner` | Local, through `EnvSigner` |
-| DID document and card | Served by HelixID | Served by HelixID, or by you on your own domain (`helix init`, then `helix activate`) |
-| Where | The hosted service, where it is the default for a new account | The hosted service and the open-source server |
+| Where | The hosted service | The hosted service and the open-source server |
 
-On the hosted service a new account uses the Helix-held key with Helix hosting by default; the own key is still a choice. The open-source server holds no agent keys: it refuses `keyCustody: 'helix'` and every `/sign` call with `400 CUSTODY_HELIX_UNAVAILABLE`, and its agents run `helix init` with their own key.
+**DID hosting**
 
-A verifier treats both the same way: it checks a signature against the key in the DID document. See [Choosing key custody](../get-started/installation-and-modes.md#choosing-key-custody) and the [Security Model](../security/security-model.md#key-custody) for the trade-off.
+| | Helix hosting | Your own domain |
+| --- | --- | --- |
+| DID | A `did:web` under the HelixID domain | A `did:web` on your domain |
+| DID document and card | Served by HelixID. The agent is active at once. | Published by you on your domain. HelixID activates the agent once both resolve and list the registered key: it checks by itself, or when you click **Check now** in the console. See [Hosting the documents on your own domain](../sdk/cli.md#hosting-the-documents-on-your-own-domain). |
+
+An account can set its defaults for both (`defaultKeyCustody` and `defaultDidHosting`), and each agent can choose differently when it is created. With no account setting, a new agent gets a Helix-held key on Helix hosting. The open-source server holds no agent keys: its default is the agent's own key on Helix hosting. It refuses `keyCustody: 'helix'` and every `/sign` call with `400 CUSTODY_HELIX_UNAVAILABLE`, and its agents run `helix init` with their own key.
+
+A verifier treats every combination the same way: it checks a signature against the key in the DID document. See [Choosing key custody](../get-started/installation-and-modes.md#choosing-key-custody) and the [Security Model](../security/security-model.md#key-custody) for the trade-off.
 
 ## Users
 

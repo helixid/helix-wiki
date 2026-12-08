@@ -131,7 +131,7 @@ helix-sdk-js/
 | Package | Version | What it is |
 | --- | --- | --- |
 | [`@helixid/sdk-js`](../sdk/sdk-js.md) | 3.2.0 | Signers, the request proof (`kyaos.withRequestProof`), consent (`kyaos.consent`), the signing transport (`helixTransport`), the core verifier, `HelixClient` |
-| [`@helixid/cli`](../sdk/cli.md) | 0.5.1 | The `helix` CLI: `helix init`, `helix activate`, `helix custody take`, and operator workflows |
+| [`@helixid/cli`](../sdk/cli.md) | 0.5.1 | The `helix` CLI: `helix init`, `helix custody take`, and operator workflows |
 | [`@helixid/mcp-server`](../sdk/mcp-server.md) | 0.2.5 | Operator workflows exposed as MCP tools over stdio (`helix-mcp-server`) |
 | [`@helixid/mcp-middleware`](../sdk/mcp.md) | 3.0.0 | The gate for your own MCP server: request proofs checked in-process (`createLocalVerifier`), OAuth bearer tokens, per-tool scopes, audit |
 | [`@helixid/langchain`](../sdk/langchain.md) | 1.0.2 | LangChain / LangGraph tool wrapper |
@@ -154,7 +154,7 @@ Easy to confuse, different jobs:
 - **`@helixid/mcp-server`** is a **standalone server**. It exposes the same platform-operator workflows as the CLI — DID, wallet, status-list and VC lifecycle — as MCP tools instead of shell commands.
 - **`@helixid/mcp-middleware`** is a **library for your own MCP server**. It gates inbound tool calls on a verified request proof or bearer token. This is what [MCP Integration](../integrations/mcp.md) documents.
 
-The JS CLI is the single implementation of the operator workflows (DIDs, wallets, status lists, VCs), and they are not duplicated per language. The one exception is custody: `helix-sdk-py` installs its own `helix` command with `init`, `activate` and `custody take`.
+The JS CLI is the single implementation of the operator workflows (DIDs, wallets, status lists, VCs), and they are not duplicated per language. The one exception is custody: `helix-sdk-py` installs its own `helix` command with `init` and `custody take`.
 
 ## `helix-sdk-py`
 

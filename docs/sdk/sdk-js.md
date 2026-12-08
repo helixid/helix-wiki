@@ -36,7 +36,7 @@ For each call, the agent signs a **request proof** with its key and puts it in t
 | Hand work to another agent | `kyaos.handOff()` |
 | Use a user's upstream account (GitHub) | `kyaos.connections.createConnectionsClient()` |
 | Find agents, check a service | `kyaos.registry.createRegistryClient()` |
-| Enroll an agent that holds its own key | `helixInit()`, `activateAgent()` — what `helix init` and `helix activate` run |
+| Enroll an agent that holds its own key | `helixInit()` (what `helix init` runs); `activateAgent()` to check its own-domain documents now |
 
 ## Environment variables
 
@@ -330,7 +330,7 @@ Agents are listed when "Make discoverable" is on (the default). Being listed gat
 
 ## Own-key onboarding
 
-`helixInit(options)` generates the agent's key on this host and registers only its public half. It writes `did.json`, `card.json`, `signing-key.env` and `helix-agent.json` to `outDir`. `activateAgent(options)` asks HelixID to check the documents you published on your own domain and activate the agent. They are what [`helix init` and `helix activate`](./cli.md#onboarding-an-agent-that-holds-its-own-key) run, for hosts that would rather call a function than a CLI.
+`helixInit(options)` generates the agent's key on this host and registers only its public half. It writes `did.json`, `card.json`, `signing-key.env` and `helix-agent.json` to `outDir`. `helixInit` is what [`helix init`](./cli.md#onboarding-an-agent-that-holds-its-own-key) runs, for hosts that would rather call a function than a CLI. `activateAgent(options)` calls `POST /v1/agents/:did/activate`: HelixID checks the documents you published on your own domain and activates the agent. You only need it to check at a time you choose. HelixID also checks by itself in the background, and the console has **Check now**: see [Hosting the documents on your own domain](./cli.md#hosting-the-documents-on-your-own-domain).
 
 | `helixInit` option | Default |
 | --- | --- |

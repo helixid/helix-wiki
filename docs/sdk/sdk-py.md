@@ -103,10 +103,9 @@ An agent that holds its own key is enrolled with `helix init`. The package insta
 | Command | Flags |
 | --- | --- |
 | `helix init` | `--token` and `--out` (required), `--api-url`, `--did`, `--kid` (default `key-1`), `--no-activate`, `--env-var`, `--json` |
-| `helix activate` | `--token`, `--out`, `--api-url`, `--json` |
 | `helix custody take` (alias `helix take`) | `--did`, `--out` (required), `--api-url`, `--api-key` (default `$HELIX_API_KEY`), `--admin-key` (default `$HELIX_ADMIN_API_KEY`), `--subject agent\|service\|owner` (default `agent`), `--overlap`, `--json` |
 
-`--api-url` defaults to `$HELIX_API_URL`, else `$API_BASE_URL`, else `http://localhost:3000`. On the hosted API, `helix custody take` needs the agent's own API key: a service or owner key is refused. `helix init` writes `did.json`, `card.json`, `signing-key.env` (mode 0600, holding `HELIX_AGENT_DID` and `HELIX_SIGNING_KEY`) and `helix-agent.json`. The exit code is 0 when the command ran (also when the agent still waits for its documents), 1 with the error on stderr. The same steps are the functions `helix_init`, `activate_agent` and `change_to_self_custody`.
+`--api-url` defaults to `$HELIX_API_URL`, else `$API_BASE_URL`, else `http://localhost:3000`. On the hosted API, `helix custody take` needs the agent's own API key: a service or owner key is refused. `helix init` writes `did.json`, `card.json`, `signing-key.env` (mode 0600, holding `HELIX_AGENT_DID` and `HELIX_SIGNING_KEY`) and `helix-agent.json`. The exit code is 0 when the command ran (also when the agent still waits for its documents), 1 with the error on stderr. The same steps are the functions `helix_init` and `change_to_self_custody`. HelixID activates an agent on your own domain by itself once its documents resolve (see [Hosting the documents on your own domain](./cli.md#hosting-the-documents-on-your-own-domain)). To check at a time you choose, call `activate_agent`, which calls `POST /v1/agents/:did/activate`, or click **Check now** in the console.
 
 The DID, wallet, status-list and credential commands of the JavaScript CLI have no Python equivalent.
 
