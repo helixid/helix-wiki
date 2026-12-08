@@ -106,7 +106,7 @@ An agent that holds its own key is enrolled with `helix init`. The package insta
 | `helix activate` | `--token`, `--out`, `--api-url`, `--json` |
 | `helix custody take` (alias `helix take`) | `--did`, `--out` (required), `--api-url`, `--api-key` (default `$HELIX_API_KEY`), `--admin-key` (default `$HELIX_ADMIN_API_KEY`), `--subject agent\|service\|owner` (default `agent`), `--overlap`, `--json` |
 
-`--api-url` defaults to `$HELIX_API_URL`, else `$API_BASE_URL`, else `http://localhost:3000`. `helix init` writes `did.json`, `card.json`, `signing-key.env` (mode 0600, holding `HELIX_AGENT_DID` and `HELIX_SIGNING_KEY`) and `helix-agent.json`. The exit code is 0 when the command ran (also when the agent still waits for its documents), 1 with the error on stderr. The same steps are the functions `helix_init`, `activate_agent` and `change_to_self_custody`.
+`--api-url` defaults to `$HELIX_API_URL`, else `$API_BASE_URL`, else `http://localhost:3000`. On the hosted API, `helix custody take` needs the agent's own API key: a service or owner key is refused. `helix init` writes `did.json`, `card.json`, `signing-key.env` (mode 0600, holding `HELIX_AGENT_DID` and `HELIX_SIGNING_KEY`) and `helix-agent.json`. The exit code is 0 when the command ran (also when the agent still waits for its documents), 1 with the error on stderr. The same steps are the functions `helix_init`, `activate_agent` and `change_to_self_custody`.
 
 The DID, wallet, status-list and credential commands of the JavaScript CLI have no Python equivalent.
 
@@ -212,7 +212,7 @@ The constructor is `HelixClient(base_url=None, admin_api_key=None, api_key=None)
 | `HelixClient()` | SDK-only. Every API method raises `SDKOnlyModeNoAPIError`. |
 | `HelixClient(base_url)` | A self-hosted HelixID API, unauthenticated routes only. |
 | `HelixClient(base_url, admin_api_key=...)` | Self-hosted, with the admin key sent as `x-admin-api-key`. |
-| `HelixClient(api_key=...)` | An API key for the hosted HelixID API, sent as a bearer token. `base_url` defaults to `https://api.helixid.dev` when omitted; pass it to override. |
+| `HelixClient(api_key=...)` | An API key for the hosted HelixID API, sent as a bearer token. `base_url` defaults to `https://api.helixid.dev` when omitted; pass it to override. A hosted API key authorizes none of the management methods (`403 API_KEY_NOT_ALLOWED`); only the routes that need no key work. |
 
 `HELIX_API_URL` is not read from the environment (since 1.0.0); pass the URL yourself.
 
@@ -222,7 +222,7 @@ The constructor is `HelixClient(base_url=None, admin_api_key=None, api_key=None)
 | `resolve_did(did, live=False)` | Resolve a DID through the API. |
 | `add_service_endpoint(did, endpoint)` / `remove_service_endpoint(did, endpoint_id)` | Add or remove a DID service endpoint. |
 | `deactivate_did(did, reason)` | Deactivate a DID. |
-| `create_service(service_name, display_name, verified_domain, api_endpoint=None)` | `POST /v1/services`. Enrolls a service on a self-hosted server (admin key). |
+| `create_service(service_name, display_name, verified_domain, api_endpoint=None)` | Sends `POST /v1/services` with `serviceName`, `displayName` and `verifiedDomain`. **Does not work against core 6.x:** the route needs `name`, `domain` and `requiredScopes`, and answers `400 VALIDATION_ERROR`. Call the route directly with `{ name, domain, requiredScopes }` (see [HTTP API](./http-api.md)). |
 | `issue_vc(**options)` | `POST /v1/vcs`. `expiresInSeconds` defaults to 90 days. |
 | `get_vc(vc_id)` | Fetch VC details. |
 | `list_vcs(subject_did=None, status=None, limit=None)` | List VC summaries. |
@@ -379,7 +379,7 @@ Ambiguity is rejected, not resolved: two `Authorization` headers raise `CREDENTI
 
 ### Audit
 
-The gate sends audit by itself. There is no audit set-up step. It needs `HELIX_API_KEY` in the service's environment: an API key for this service, which can only write audit for this service.
+The gate sends audit by itself. There is no audit set-up step. It needs `HELIX_API_KEY` in the service's environment: this service's API key, tied to this service.
 
 It sends to `https://api.helixid.dev` (`DEFAULT_HELIX_API_URL` replaces that address for local testing), and also to `HELIX_API_URL` when that is set to a different address, such as a self-hosted HelixID server. At startup the gate prints `HelixID: audit OK`, or the exact reason it is not; without `HELIX_API_KEY` or a service DID, audit is off and the reason is printed.
 

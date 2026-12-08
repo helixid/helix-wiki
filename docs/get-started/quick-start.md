@@ -57,7 +57,7 @@ The SDK needs Python 3.9 or later; the `mcp-middleware` extra needs 3.10 or late
 Create the agent in the hosted console at [app.helixid.dev](https://app.helixid.dev):
 
 1. Sign up and verify your email. Until the email is verified, the console and the API refuse everything else (`EMAIL_NOT_VERIFIED`).
-2. Enroll an agent and give it its scopes. The console calls the agent's DID its *passport* and each scope's capability attestation a *base visa*. The key choice starts on **Helix-held key with Helix hosting**, the hosted default: HelixID keeps the agent's key, signs when the agent asks, and serves the agent's DID document and Entity Card.
+2. Enroll an agent and give it its scopes. The console calls the agent's DID its *passport* and each scope's capability attestation a *base visa*. The key choice starts on **Helix-held key with Helix hosting** (the console calls it "Fully custodial" with "DID served by Helix"), the hosted default: HelixID keeps the agent's key, signs when the agent asks, and serves the agent's DID document and Entity Card.
 3. On the **API keys** page, create a key for that agent. Each key belongs to one agent or one service, and an agent's key can only sign for that agent. The key is shown once.
 
 Where the agent runs, set `HELIX_AGENT_DID` to the agent's DID and `HELIX_API_KEY` to its API key.

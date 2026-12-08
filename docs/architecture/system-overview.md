@@ -93,7 +93,7 @@ Each of these maps to concrete surfaces in the [SDK](../sdk/sdk-js.md), [HTTP AP
 
 | Step | Surfaces |
 | --- | --- |
-| Create a service | `POST /v1/services` |
+| Create a service | `POST /v1/services` on a self-hosted server; on the hosted service, the console |
 | Ask for consent | The gate answers `needs_authorization` with a link to the service's own login page and a resume token |
 | Send the user to Helix | The service signs a consent request (`POST /v1/consent/requests`), signs its user in, and sends them to `GET /consent/:id` with a single-use consent pass |
 | Find the grant | `GET /v1/consent/requests/:id`, `POST /v1/consent/grants`, `POST /v1/consent/challenges` |
@@ -138,7 +138,7 @@ An issuer that keeps its own status list in a local wallet uses `helix status-li
 | Deactivate DID | `POST /v1/dids/:did/deactivate`, `HelixClient.deactivateDID()` |
 | Create an issuer DID in a local wallet | `helix did create` |
 
-Writes need the admin key on the open-source server, and the owning account on the hosted service.
+The open-source server registers these routes without any key check it can pass, so every write answers `403 ADMIN_AUTH_REQUIRED` there; agent and service DIDs are created with the agent or service instead. On the hosted service, the account that owns a DID may write it.
 
 ### 6. User DID challenge verification
 

@@ -10,13 +10,13 @@ description: The HelixID HTTP routes — agents and key custody, services, conse
 
 Routes of [`@helixid/core`](./core.md) **6.0.1**, as the open-source server [`helixid`](https://github.com/helixid/helixid) mounts them.
 
-The hosted API is at `https://api.helixid.dev`. It serves the same core routes and adds its own; see [The hosted API](#the-hosted-api). For a self-hosted server the base URL is whatever you set as `API_BASE_URL`; a local server usually runs at `http://localhost:3000`.
+The hosted API is at `https://api.helixid.dev`. It serves most core routes and adds its own; see [The hosted API](#the-hosted-api). For a self-hosted server the base URL is whatever you set as `API_BASE_URL`; a local server usually runs at `http://localhost:3000`.
 
 ## Authentication
 
 **Self-hosted server.** There is one credential: the operator's admin key, sent as the `x-admin-api-key` header. It must equal `HELIX_ADMIN_API_KEY`. A missing or wrong key returns `403 ADMIN_AUTH_REQUIRED`. The audit routes also accept the same key as `Authorization: Bearer <key>`. The admin key is all-or-nothing: anyone holding it can create agents and services, issue and revoke credentials, and read the audit log. There are no accounts.
 
-**Hosted API.** Send an API key as `Authorization: Bearer <key>`. An API key is tied to one agent or one service. An agent's key acts only for that agent; a service's key only for that service. There are no account-wide keys and no admin key. An API key works on two routes only: an agent's key on `POST /v1/agents/:did/sign`, and a service's key on audit submission. Every other account route needs a signed-in console session; an API key there gets `403 API_KEY_NOT_ALLOWED`. A missing or unknown key returns `403 ACCOUNT_AUTH_REQUIRED`, and an account whose email is not verified gets `403 EMAIL_NOT_VERIFIED`.
+**Hosted API.** Send an API key as `Authorization: Bearer <key>`. An API key is tied to one agent or one service. There are no account-wide keys and no admin key. An API key works only for its own agent or service: an agent's key on `POST /v1/agents/:did/sign` and on that agent's own custody routes (`GET /v1/agents/:did/custody`, the custody change and `/custody/finalize`); a service's key on `POST /v1/services/:did/sign` and on audit submission. Every other account route needs a signed-in console session; an API key there gets `403 API_KEY_NOT_ALLOWED`. A missing or unknown key returns `403 ACCOUNT_AUTH_REQUIRED`, and an account whose email is not verified gets `403 EMAIL_NOT_VERIFIED`.
 
 **Signed requests.** Some routes take no key at all. The caller signs the request with its own DID key instead: a compact EdDSA JWS whose header `typ` names the request kind, over `{ iss, aud, iat, jti, ... }`. `iss` is the signer's DID, `aud` is the route's full URL, `iat` must be within 300 seconds of the server's clock, and each `jti` is accepted once. The server checks the signature against the signer's public DID document. The consent, hand-off, revocation and key-revocation routes work this way, on both the self-hosted and the hosted API.
 
@@ -37,7 +37,7 @@ The route checks no key, even though a token decides an agent's name, scopes and
 | `GET` | `/<kind>/<id>/jwks.json` | Open | The DID's keys as a JWK Set, with their validity. |
 | `GET` | `/.well-known/kya-os-card.json` | Open | The Entity Card of `did:web:<DID_DOMAIN>`, the bare host, when there is one. |
 
-These routes are how `did:web` DIDs hosted by this server resolve. A verifier reads them directly; it needs no key. They are served with `Cache-Control: public, max-age=300`. A deactivated DID answers `410 DID_DEACTIVATED`.
+These routes are how `did:web` DIDs hosted by this server resolve. A verifier reads them directly; it needs no key. The DID document, card and key-set routes are served with `Cache-Control: public, max-age=300`, and `/.well-known/did.json` with `max-age=3600`. A deactivated DID answers `410 DID_DEACTIVATED`.
 
 ## DIDs
 
@@ -241,11 +241,11 @@ The `/v1/audit-log` and `/v1/audit` routes take the admin key as `x-admin-api-ke
 
 ## The hosted API
 
-`https://api.helixid.dev` serves the core routes above and adds its own:
+`https://api.helixid.dev` serves the core routes above, except the legacy enrollment and service routes: `POST /v1/enrollment-tokens`, `POST /v1/onboard`, `POST /v1/challenges` and `/v1/challenges/:challengeId/verify`, and the core `POST /v1/services` (services are enrolled under the account instead). It adds its own:
 
 - **Accounts.** Sign-up, sign-in and email verification (`/v1/auth/…`). Nothing works until the account's email is verified.
 - **API keys.** `/v1/account/api-keys`: each key belongs to one agent or one service, and is shown once. Keys are managed from a signed-in console session, never with an API key.
-- **The account's agents, services and custody default** (`/v1/account/…`). Agents are created only with `POST /v1/agents` under the account; `POST /v1/enrollment-tokens` is not served there.
+- **The account's agents, services and custody default** (`/v1/account/…`). Agents are created only with `POST /v1/agents` under the account.
 - **Connections.** `/v1/connections`, `/v1/token` and `/v1/connectors`: HelixID brokers an agent's access to a user's account at another service, such as GitHub. See [Connections](../concepts/connections.md).
 - **Operator routes** (`/v1/operator/…`), for accounts with the operator role.
 - **The Helix agent registry**: search and registration at `/agent/registry` and `POST /mcp`.

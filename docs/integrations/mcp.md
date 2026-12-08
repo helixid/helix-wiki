@@ -494,7 +494,7 @@ origin root to the gate.
 The gate sends audit by itself. There is no audit set-up step.
 
 - It needs `HELIX_API_KEY` in the service's environment and the service's DID (`serviceDid`, or the verifier's). An API
-  key is tied to one service: it can only write audit for that service. Without either, audit is off and the gate
+  key is tied to that one service. Without either, audit is off and the gate
   prints why, for example `HelixID: audit is off: HELIX_API_KEY is not set`.
 - It sends to `https://api.helixid.dev` (`POST /v1/audit/submissions`), and also to `HELIX_API_URL` when that is set to
   a different address, such as a self-hosted HelixID server. `DEFAULT_HELIX_API_URL` replaces the first address, for

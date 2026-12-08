@@ -65,7 +65,7 @@ filter_crewai_tools_by_scope(tools, client, agent_did) -> list
 
 CrewAI's `BaseTool` has no metadata field, so the filter reads a plain `required_scope` attribute. A tool without one is kept; a tool with one is kept when that scope, or the tool's name, is among the agent's scopes.
 
-`client` is a [`HelixClient`](../sdk/sdk-py.md#helixclient) whose API key may list the agent's credentials. The filter makes one call, `list_vcs(subject_did=agent_did, status="active")`, and takes the scopes of the first active credential it returns. With no active credential it raises `RuntimeError("No active credential for this agent. Run onboarding first.")`.
+`client` is a [`HelixClient`](../sdk/sdk-py.md#helixclient) that may list the agent's credentials: on a self-hosted server, one built with the admin key. A hosted API key cannot (`403 API_KEY_NOT_ALLOWED`). The filter makes one call, `list_vcs(subject_did=agent_did, status="active")`, and takes the scopes of the first active credential it returns. With no active credential it raises `RuntimeError("No active credential for this agent. Run onboarding first.")`.
 
 ```python
 from helix_crewai import filter_crewai_tools_by_scope

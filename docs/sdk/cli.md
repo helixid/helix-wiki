@@ -30,7 +30,7 @@ The Python SDK installs a `helix` command too, with `init`, `activate` and `cust
 | `helix status-list create` | Create a signed BitstringStatusList credential file. | `--length <bits>`, `--output <path>`, `--base-url <url>`, `--wallet <path>` | None |
 | `helix vc issue` | Sign a `HelixAgentCredential` for an agent DID with the issuer wallet, and assign it an index in the status list file. | `--agent-did <did>`, `--scopes <csv>`, `--expires <duration>`, `--status-list <path>`, `--base-url <url>`, `--wallet <path>` | `--output <path>` (stdout if omitted), `--max-delegation-depth <depth>` (default `1`) |
 | `helix revoke` | Revoke a credential by flipping its bit in the status list file. | `--vc-id <vcId>`, `--status-list <path>`, `--wallet <path>` | None |
-| `helix agent onboard` | The legacy enrollment route (`POST /v1/onboard`): redeem an enrollment token minted in the console or with `POST /v1/enrollment-tokens`. HelixID generates and keeps the agent's key; no file is written and no API key is needed. Prints the agent's DID and credential id. New agents are created in the console, or with `helix init`. | `--token <token>` | `--api-url <url>`, `--domains <csv>` (domains this agent will call) |
+| `helix agent onboard` | The legacy enrollment route (`POST /v1/onboard`): redeem an enrollment token minted with `POST /v1/enrollment-tokens` (self-hosted only; the hosted API does not serve this route). HelixID generates and keeps the agent's key; no file is written and no API key is needed. Prints the agent's DID and credential id. New agents are created in the console, or with `helix init`. | `--token <token>` | `--api-url <url>`, `--domains <csv>` (domains this agent will call) |
 | `helix wallet inspect` | Print a wallet's DID, public key and stored credentials. Never prints the private key. | `--wallet <path>` | None |
 
 `--method` accepts `web` or `hedera`. `--expires` takes a number with an `s`, `m`, `h` or `d` suffix, for example `90d` or `24h`.
@@ -46,7 +46,7 @@ The Python SDK installs a `helix` command too, with `init`, `activate` and `cust
 | `HELIX_WALLET_PASSPHRASE` | Every command that reads or writes a wallet: `did create`, `issuer init`, `status-list create`, `vc issue`, `revoke`, `wallet inspect` | Wallet encryption passphrase. There is no command-line flag for it, so it never lands in shell history. |
 | `HEDERA_OPERATOR_ID`, `HEDERA_OPERATOR_KEY` | `helix did create --method hedera` | The Hedera account that pays for anchoring the DID. This method also needs [`@helixid/did-hedera`](./did-hedera.md) installed. |
 | `HELIX_API_URL`, then `API_BASE_URL` | `helix init`, `helix activate`, `helix custody take`, `helix agent onboard` | Default for `--api-url`: `HELIX_API_URL`, else `API_BASE_URL`, else `http://localhost:3000`. Not `https://api.helixid.dev`: against the hosted service, pass `--api-url https://api.helixid.dev` or set `HELIX_API_URL`. |
-| `HELIX_API_KEY` | `helix custody take` | Default for `--api-key`: the hosted account's API key. |
+| `HELIX_API_KEY` | `helix custody take` | Default for `--api-key`: this agent's API key (hosted). Only an agent's own key may change its custody; a service or owner key is refused. |
 | `HELIX_ADMIN_API_KEY` | `helix custody take` | Default for `--admin-key`: a self-hosted server's admin key. |
 | `HELIX_OUTBOUND_DEVELOPMENT` | `helix init`, `helix activate` (own hosting) | `1` lets the resolution check reach a loopback host, for a local test. Never in production. |
 

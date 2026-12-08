@@ -243,7 +243,7 @@ The Docker demos in the `helixid` repo have their own `.env.example` files. The 
 
 | Demo | `LLM_PROVIDER` | `LLM_API_KEY` |
 | --- | --- | --- |
-| Travel concierge (TypeScript and Python) | `anthropic` (default), `openai`, `azure`, or `gemini` | Required. `azure` also needs `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT`, and `AZURE_OPENAI_API_VERSION`. |
+| Travel concierge (TypeScript and Python) | `anthropic` (default), `openai`, `azure`, or `gemini` | Required. `azure` also needs `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_DEPLOYMENT`; `AZURE_OPENAI_API_VERSION` is optional. |
 | Consent demo (TypeScript and Python) | `gemini`, `openai`, or `anthropic` | Optional. With no key the demo runs a scripted planner. |
 
-`LLM_MODEL` is an optional model override. See [Examples](../examples/overview.md).
+`LLM_MODEL` is an optional model override, in the TypeScript travel concierge read by the Gemini provider only. See [Examples](../examples/overview.md).

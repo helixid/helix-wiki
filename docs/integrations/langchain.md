@@ -176,7 +176,7 @@ A tool is kept if it names no required scope, or if that scope or its name is am
 </TabItem>
 </Tabs>
 
-`client` is a [`HelixClient`](../sdk/sdk-js.md#helixclient) ([Python](../sdk/sdk-py.md#helixclient)) whose API key may list the agent's credentials. The filter makes one call, `GET /v1/vcs?subjectDid=<agent>&status=active`, and takes the scopes of the first active credential it returns. With no active credential it throws `No active credential for this agent. Run onboarding first.`
+`client` is a [`HelixClient`](../sdk/sdk-js.md#helixclient) ([Python](../sdk/sdk-py.md#helixclient)) that may list the agent's credentials: on a self-hosted server, one built with the admin key. A hosted API key cannot (`403 API_KEY_NOT_ALLOWED`). The filter makes one call, `GET /v1/vcs?subjectDid=<agent>&status=active`, and takes the scopes of the first active credential it returns. With no active credential it throws `No active credential for this agent. Run onboarding first.`
 
 :::caution
 The filter reads only the first active credential. An agent with several capability attestations (one per scope) may have tools hidden that the service would allow. Check what it keeps for your agent.

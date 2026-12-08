@@ -151,8 +151,8 @@ app.use(helixMcpGate({
 }));
 
 // On the service's /consent page, after it has signed the user in:
-const { url } = await consent.start(req.query.start, userId)
-res.redirect(url) // Helix's consent page, or straight back when a live grant already covers it
+const { url } = await consent.start(String(req.query.start), userId)
+res.redirect(url ?? "/consent/done") // Helix's consent page, or straight back when a live grant already covers it
 ```
 
 | `createNeedsAuthorization` option | Default |
@@ -195,7 +195,7 @@ The document is checked against the KYA-OS schema at startup (`WellKnownMcpError
 
 ## Audit
 
-The gate sends audit by itself. There is no audit set-up step. It needs `HELIX_API_KEY` in the service's environment: an API key for this service, which can only write audit for this service. It is sent as `Authorization: Bearer` to `POST /v1/audit/submissions`.
+The gate sends audit by itself. There is no audit set-up step. It needs `HELIX_API_KEY` in the service's environment: this service's API key, tied to this service. It is sent as `Authorization: Bearer` to `POST /v1/audit/submissions`.
 
 It sends to `https://api.helixid.dev` (`DEFAULT_HELIX_API_URL` replaces that address for local testing), and also to `HELIX_API_URL` when that is set to a different address, such as a self-hosted HelixID server.
 

@@ -70,14 +70,14 @@ Where each is offered:
 The two servers authenticate operators differently.
 
 - **The open-source server** has one admin key, `HELIX_ADMIN_API_KEY`, sent as `x-admin-api-key`. It is the only credential for administrative routes; a wrong or missing key gets 403 `ADMIN_AUTH_REQUIRED`. There are no accounts.
-- **The hosted service** has no admin key. A person signs in to an account. An API key (`hak_...`, sent as `Authorization: Bearer`) belongs to exactly one agent or one service of that account, and is accepted on two routes only: custodial signing for that agent or service, and audit submission for that service. Both are refused until the account's email is verified.
+- **The hosted service** has no admin key. A person signs in to an account. An API key (`hak_...`, sent as `Authorization: Bearer`) belongs to exactly one agent or one service of that account, and works only for that one: an agent's key asks HelixID to sign as that agent and may move that agent's own key (`helix custody take`); a service's key asks HelixID to sign as that service and writes that service's audit. Every other account route needs a signed-in console session. Both are refused until the account's email is verified.
 
 | Key | Held by | Compromise means |
 | --- | --- | --- |
 | Server signing key (`HELIX_SIGNING_KEY`) | A self-hosted HelixID server | An attacker can sign as that server's issuer: status lists and revocation signals, and capability attestations for every agent whose DID document names that issuer as its controller (every agent, on a server without accounts) |
-| Admin API key (`HELIX_ADMIN_API_KEY`) | Operator tooling on a self-hosted server | An attacker can create agents, services and DIDs, issue and revoke attestations and credentials, and read the audit log. On `@helixid/core`'s own server, which can hold keys, it can also sign as any agent whose key the server holds |
-| An agent's API key (hosted) | That agent's process | An attacker can sign as that one agent. The key cannot sign for another. |
-| A service's API key (hosted) | That service's process | An attacker can write audit for that one service. Nothing else. |
+| Admin API key (`HELIX_ADMIN_API_KEY`) | Operator tooling on a self-hosted server | An attacker can create agents and services, issue and revoke attestations and credentials, and read the audit log. On `@helixid/core`'s own server, which can hold keys, it can also sign as any agent whose key the server holds |
+| An agent's API key (hosted) | That agent's process | An attacker can sign as that one agent, and move its key. The key cannot sign for another. |
+| A service's API key (hosted) | That service's process | An attacker can write audit for that one service and, when HelixID holds its key, sign as it: consent requests, consent passes and signed answers. The key cannot sign for another. |
 | Helix-held keys | The HelixID server, encrypted at rest with AES-256-GCM under one key-encryption key (`HELIX_KEY_STORE_KEK`, else `HOSTED_KEY_ENCRYPTION_KEY`) | An attacker holding both the database and that key can sign as every agent and service whose key the server holds, and as every user it keeps a consent key for |
 | An agent's own key | The agent's host (`signing-key.env`, read through `HELIX_SIGNING_KEY`) | An attacker can sign as that one agent, until its key is revoked |
 | Session secret (`SessionManager`, HS256) | Your application, only if it uses the SDK's `SessionManager` | Anyone who can verify a token can also mint one. The HelixID API issues no session tokens. |

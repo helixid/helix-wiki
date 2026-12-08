@@ -11,7 +11,7 @@ description: What the open-source server covers, what running it involves, and w
 HelixID runs in two forms, both built on [`@helixid/core`](../sdk/core.md):
 
 - **The open-source server**, [`helixid`](https://github.com/helixid/helixid), which you run on infrastructure you control, under Apache 2.0. Nothing in it requires an account with anyone.
-- **The hosted service**, with its API at `https://api.helixid.dev` and its console at [app.helixid.dev](https://app.helixid.dev). It runs the same core routes and adds accounts on top.
+- **The hosted service**, with its API at `https://api.helixid.dev` and its console at [app.helixid.dev](https://app.helixid.dev). It runs the same core, serves most of its routes, and adds accounts on top.
 
 ## What the open-source server covers
 

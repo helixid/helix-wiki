@@ -369,7 +369,7 @@ const client = new HelixClient(process.env.HELIX_API_URL!, {
 | --- | --- |
 | `new HelixClient(apiUrl)` | No credential. Enough for routes that need none, such as `resolveDID`. |
 | `new HelixClient(apiUrl, { adminApiKey })` | Self-hosted server. The key is sent as the `x-admin-api-key` header on every call. |
-| `new HelixClient({ apiKey })` | An API key for the hosted HelixID API, sent as `Authorization: Bearer <apiKey>`. No URL is needed; the client uses `https://api.helixid.dev`. |
+| `new HelixClient({ apiKey })` | An API key for the hosted HelixID API, sent as `Authorization: Bearer <apiKey>`. No URL is needed; the client uses `https://api.helixid.dev`. A hosted API key authorizes none of the management methods below (they answer `403 API_KEY_NOT_ALLOWED`); only the routes that need no key work, such as `resolveDID`, `getVC`, `checkVCStatus` and `getStatusList`. |
 | `new HelixClient(apiUrl, { apiKey })` | The same, against a URL you name. An explicit URL always wins. |
 | `new HelixClient()` | No API configured. Every API-backed method throws (`SDKOnlyModeNoAPIError` for most). Only the local primitives are usable. |
 
@@ -377,7 +377,7 @@ const client = new HelixClient(process.env.HELIX_API_URL!, {
 Only `apiKey` supplies a default URL. `new HelixClient({ adminApiKey })` with no URL has no API configured and its calls throw. Environment variables are not read by the constructor: pass the URL yourself.
 :::
 
-An API key is tied to one agent or one service. An agent's key can only sign for that agent; a service's key can only write audit for that service.
+An API key is tied to one agent or one service. An agent's key signs for that agent (and may move its own key); a service's key signs for that service and writes its audit. Neither manages anything else.
 
 ### Methods
 
@@ -387,7 +387,7 @@ An API key is tied to one agent or one service. An agent's key can only sign for
 | `resolveDID(did, { live? })` | Resolve a DID through the API. Returns `{ did, didDocument, source }`. |
 | `addServiceEndpoint(did, endpoint)` / `removeServiceEndpoint(did, endpointId)` | Add or remove a DID service endpoint. |
 | `deactivateDID(did, reason)` | Deactivate a DID. |
-| `createService({ serviceName, displayName, verifiedDomain, apiEndpoint? })` | Enroll a service on a self-hosted server (`POST /v1/services`). Returns `{ serviceDid, serviceName }`. Hosted accounts enroll services in the console. |
+| `createService({ serviceName, displayName, verifiedDomain, apiEndpoint? })` | Sends `POST /v1/services` with `serviceName`, `displayName` and `verifiedDomain`. **Does not work against core 6.x:** the route needs `name`, `domain` and `requiredScopes`, and answers `400 VALIDATION_ERROR`. Call the route directly with `{ name, domain, requiredScopes }` (see [HTTP API](./http-api.md)). Hosted accounts enroll services in the console. |
 | `issueVC(options)` | Have the server's issuer sign a credential (`POST /v1/vcs`). `expiresInSeconds` defaults to 90 days. |
 | `getVC(vcId)` | Fetch a credential. |
 | `listVCs({ subjectDid?, status?, limit? })` | List credential summaries. |
