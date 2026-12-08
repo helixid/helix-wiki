@@ -3,12 +3,12 @@ id: console
 title: Operator Console
 sidebar_label: Operator Console
 sidebar_position: 3
-description: Run the HelixID Console against your own API — browse agents, onboard new ones, revoke credentials, and read the audit trail.
+description: Run the open-source HelixID Console against your own server — browse agents, onboard new ones, revoke agents and credentials, and read the audit trail.
 ---
 
 # Operator Console
 
-The Console is the operator view over a running self-hosted HelixID server — browse agents, onboard new ones, revoke credentials, and read the audit trail without hitting the API by hand. It lives in [`helix-console`](https://github.com/helixid/helix-console).
+The Console is the operator view over a running self-hosted HelixID server: browse agents, onboard new ones, revoke agents and credentials, and read the audit trail without calling the API by hand. It lives in [`helix-console`](https://github.com/helixid/helix-console).
 
 This page is about the open-source Console you run yourself. The console of the hosted service is at [app.helixid.dev](https://app.helixid.dev).
 
@@ -112,18 +112,37 @@ The Console has a login page and three screens. Its reach is bounded by the admi
 
 | Route | Screen | What it does |
 | --- | --- | --- |
-| `/login` | Login | The access gate. Any other route redirects here until you sign in |
-| `/agents` | Agents | The default screen. Lists each agent's latest credential — name, DID, scopes, status, delegation — from `GET /v1/vcs` |
+| `/login` | Operator sign in | The access gate. Any other route redirects here until you sign in |
+| `/agents` | Agents | The default screen. One card per agent that holds a base visa, built from `GET /v1/vcs`: name, DID, scopes, status, delegation |
 | `/enroll` | Enroll an agent | Creates an agent and shows the `helix init` command for it |
-| `/audit` | Audit & Governance | The most recent 100 audit events from `GET /v1/audit-log`, newest first |
+| `/audit` | Audit & Governance | The audit log from `GET /v1/audit-log`, newest first, 50 entries at a time with **Load more** |
 
-**Agents.** Click a row for the detail panel: the full credential, the credential history for that DID, and a **Revoke** button, which calls `POST /v1/vcs/:vcId/revoke`. The status badge changes only after the API confirms and the detail is fetched again.
+The Console uses the same words as the hosted console for what it shows: an agent's DID is its **Agent passport**, and each capability attestation is a **Base visa**.
 
-**Enroll.** Enter an agent name, at least one requested scope, optional domains, and an optional maximum delegation depth, then click **Onboard now**. The Console creates the agent (`POST /v1/agents`) as one that holds its own key, with its DID document and card hosted by the server. It then shows the enrollment token and the `helix init` command to run on the agent's host. The key is generated there and never leaves it; the agent is active as soon as `helix init` finishes. **Make discoverable** is on by default: it lists the agent in the agent registry and gates no access. The scope field suggests a few common scopes, but scopes are free-text and you can type your own.
+**Agents.** Click a card to open the agent's passport: its DID, its active base visas, and its credentials. An agent with no name on its credentials is named from its custody record (`GET /v1/agents/:did/custody`). There are two ways to revoke:
 
-**Audit.** Entries that carry a subject DID link to the Agents screen filtered to that DID.
+- **Revoke** on one credential calls `POST /v1/vcs/:vcId/revoke`. It revokes that credential only, never the agent.
+- **Revoke agent** calls `POST /v1/agents/:did/revoke`, after asking you to confirm. Every base visa the agent holds is revoked, so is every delegation link it passed on, with every link below them, and the server stops serving its DID document and card. It cannot be undone. It works only for an agent created on this server.
 
-Nothing updates in real time. Each screen has a **Refresh** button. There is no services screen.
+An agent shows as revoked once its DID is deactivated (`GET /v1/dids/:did` answers `410`), not because one of its base visas was revoked.
+
+**Enroll.** Enter an agent name, at least one requested scope, optional domains, and an optional maximum delegation depth (0–5; blank means 0), then click **Onboard now**. The Console creates the agent with `POST /v1/agents` as one that holds its own key (`keyCustody: "self"`), with its DID document and card hosted by the server (`didHosting: "helix"`). The open-source server holds no agent keys, so there is no other choice. The server must have `DID_DOMAIN` set: the agent gets a `did:web` under it.
+
+The Console then shows the agent's DID, the enrollment token (shown once, with its expiry), and the command to run on the agent's host, for Node.js (`npx @helixid/cli init --token … --out ./helix-agent --api-url …`) and for Python (`helix init …`, after `pip install helixid-sdk-py`). `helix init` generates the key there; it never reaches the Console or the server. It writes `did.json`, `card.json` and `signing-key.env`, which holds `HELIX_AGENT_DID` and `HELIX_SIGNING_KEY`. The agent is active as soon as `helix init` finishes.
+
+The delegation depth limit is written into every base visa the agent gets. The server checks it on links it signs or keeps a copy of, and a verifier checks it on every link an agent signed.
+
+The scope field suggests a few common scopes, but scopes are free-text and you can type your own.
+
+**Make discoverable** is on by default. A discoverable agent is listed in the Helix agent registry once it is active, where anyone can find it. It gates no access: an agent that is not discoverable still verifies when it is called or delegated to by its DID. The open-source server holds no agent key, so it cannot register the agent itself: the agent's holder registers it with the SDK (`kyaos.registry.publish`).
+
+**Audit.** Open a row to see the whole entry: the typed event, the parties and delegation, the evidence references, and the recorder's signed receipt. Entries that carry a subject DID link to the Agents screen filtered to that DID.
+
+Nothing updates in real time. Each screen has a **Refresh** button. There is no services screen: enroll services with `POST /v1/services`.
+
+:::info[The hosted console is different]
+The console of the hosted service, at [app.helixid.dev](https://app.helixid.dev), has accounts, API keys, services, connections, the agent registry and an operator role, and creates agents with a Helix-held key by default. See [What the hosted service adds](./self-hosted-vs-cloud.md#what-the-hosted-service-adds).
+:::
 
 :::note[The repository README is behind the code]
 The README in `helix-console` may describe screens that are not in the source on `main`. This page follows the source.
