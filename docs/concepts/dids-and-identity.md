@@ -12,15 +12,17 @@ A **Decentralized Identifier (DID)** is an identifier that resolves to a documen
 
 For HelixID the important property is this: a verifier that has never met an agent can obtain that agent's public key and check its signature, without a shared secret and without a bilateral integration.
 
-Every agent DID is bound to an Ed25519 keypair. The DID says who the agent is and which domain and account stand behind it.
+Every agent DID is bound to an Ed25519 keypair. The DID says who the agent is, and its DID document names the account that stands behind it.
 
 ## `did:web`
 
-HelixID identifies agents, services and accounts with `did:web`. Every DID has this shape:
+HelixID identifies agents, services and accounts with `did:web`. A DID that HelixID hosts has this shape:
 
 ```
-did:web:<domain>[:<kind>]:<random hex>
+did:web:<domain>:<kind>:<random hex>
 ```
+
+`<kind>` is `accounts`, `agents` or `services`, and the hex part is 128 random bits.
 
 | Identity | DID | Document |
 | --- | --- | --- |
@@ -28,40 +30,63 @@ did:web:<domain>[:<kind>]:<random hex>
 | Agent | `did:web:<domain>:agents:<hex>` | `https://<domain>/agents/<hex>/did.json` |
 | Service | `did:web:<domain>:services:<hex>` | `https://<domain>/services/<hex>/did.json` |
 
-On the hosted service the domain is `api.helixid.dev`. A self-hosted server uses its own domain, set with `DID_DOMAIN`:
+On the hosted service the domain is `api.helixid.dev`. A self-hosted server uses its own domain, set with `DID_DOMAIN` (the host, with its port when it has one):
 
 ```bash
 DID_METHOD=web
 DID_DOMAIN=id.example.com
 ```
 
+An agent or service whose DID document you serve yourself uses a `did:web` on your own domain instead. The server's own issuer DID is the bare `did:web:<DID_DOMAIN>`.
+
 A verifier that meets one of these agents for the first time learns from the DID alone which domain to ask for the public key. No account, shared secret or prior exchange with that domain is needed. The document is the same on every fetch until the key changes, so this is a static-document read rather than a question about any particular request.
 
 ### The controller
 
-An agent's DID document names its account's DID as its `controller`. The agent's identity credential is issued by that account DID, not by HelixID, and its revocation entry sits on the account's status list. See [Agent Credentials](./verifiable-credentials.md#who-issues-the-identity-credential).
+An agent's DID document names a top-level `controller`: the DID of the account that stands behind the agent. That DID signs the agent's [capability attestations](./verifiable-credentials.md#who-signs-the-attestations), one per scope, and keeps their revocation entries on its own status list.
 
-On the open-source server the controller is the issuer DID from the environment: `HELIX_ISSUER_DID`, with its key in `HELIX_SIGNING_KEY`.
+On the hosted service the controller is the account's own DID, so HelixID's issuer key signs none of an account's attestations. The open-source server has no accounts: there the controller of every agent is the server's issuer DID from the environment, `HELIX_ISSUER_DID`, with its key in `HELIX_SIGNING_KEY`.
+
+An agent has no identity credential. Its DID, its attestations and the grants given to it are all there is.
 
 ### The Entity Card
 
-Next to the DID document sits the agent's **Entity Card**, `card.json`. The DID document links to it. The card publishes the agent's credentials: one `AgentIdentityCredential` and one `CapabilityAttestationCredential` per scope. A service reads the card when it verifies a call.
+Next to the DID document sits the agent's **Entity Card**, `card.json`. The DID document points to it with a service entry of type `KyaOsEntityCard`. A card HelixID serves carries:
+
+| Member | What it is |
+| --- | --- |
+| `id`, `entityType`, `name` | The agent's DID, `agent`, and its name |
+| `kid`, `publicKeyJwk` | The DID document's first assertion key |
+| `capabilities` | One entry per scope, each holding the agent's active capability attestations for it |
+| `didDocument` | The URL of the DID document |
+| `proofProfile` | The per-request proof profile, `org.kya-os/proof.v1` |
+
+A card never carries a proof or a conformance level: a verifier works the level out itself. A card HelixID serves has no `revocation` entry of its own either. A revoked agent's attestations are revoked and its DID is deactivated, so its `did.json` and `card.json` answer `410`.
+
+A service reads the card when it verifies a call. Cards and DID documents HelixID hosts are served with `Cache-Control: public, max-age=300`.
 
 ## Who holds the key
 
-There are two choices, and both are supported.
+There are two choices.
 
-| | Helix-held key (default) | Own key |
+| | Helix-held key | Own key |
 | --- | --- | --- |
 | Private key | Kept by HelixID | Kept by the agent |
 | Signing | The agent asks HelixID: `POST /v1/agents/{did}/sign`, through `HelixCustodialSigner` | Local, through `EnvSigner` |
 | DID document and card | Served by HelixID | Served by HelixID, or by you on your own domain (`helix init`, then `helix activate`) |
+| Where | The hosted service, where it is the default for a new account | The hosted service and the open-source server |
 
-A new account uses the Helix-held key with Helix hosting by default. A verifier treats both the same way: it checks a signature against the key in the DID document. See [Choosing key custody](../get-started/installation-and-modes.md#choosing-key-custody) and the [Security Model](../security/security-model.md#key-custody) for the trade-off.
+On the hosted service a new account uses the Helix-held key with Helix hosting by default; the own key is still a choice. The open-source server holds no agent keys: it refuses `keyCustody: 'helix'` and every `/sign` call with `400 CUSTODY_HELIX_UNAVAILABLE`, and its agents run `helix init` with their own key.
+
+A verifier treats both the same way: it checks a signature against the key in the DID document. See [Choosing key custody](../get-started/installation-and-modes.md#choosing-key-custody) and the [Security Model](../security/security-model.md#key-custody) for the trade-off.
+
+## Users
+
+The users an agent acts for need no `did:web` and no account at HelixID. When a user gives consent, HelixID signs the grant with a `did:key` it keeps for that user at that one service (one key per service DID and service user id). The service never holds that key. Once every grant a user key signed has ended, the key is shredded.
 
 ## Other DID methods
 
-The server's `DID_METHOD` setting also accepts `key` and `hedera`.
+The server's `DID_METHOD` setting (default `web`) also accepts `key` and `hedera`. It decides what kind of DID the `/v1/dids` routes and the legacy enrolment routes create.
 
 - **`did:key`** encodes the public key in the identifier itself, so there is nothing to fetch. It cannot express key rotation, service endpoints or deactivation.
 - **`did:hedera`** reads the DID document from a public Hedera mirror node. It needs the optional [`@helixid/did-hedera`](../sdk/did-hedera.md) package.
@@ -70,16 +95,18 @@ The server's `DID_METHOD` setting also accepts `key` and `hedera`.
 
 Agent and service DIDs are created for you when the agent or service is created. The DID routes below manage DIDs directly:
 
-| Step | API | SDK / CLI |
+| Step | API | SDK |
 | --- | --- | --- |
-| Create DID | `POST /v1/dids` | `HelixClient.createDID()`, `helix did create` |
+| Create DID | `POST /v1/dids` | `HelixClient.createDID()` |
 | Resolve DID | `GET /v1/dids/:did` | `HelixClient.resolveDID()` |
 | Add service endpoint | `POST /v1/dids/:did/services` | `HelixClient.addServiceEndpoint()` |
 | Remove service endpoint | `DELETE /v1/dids/:did/services/:endpointId` | `HelixClient.removeServiceEndpoint()` |
 | Deactivate DID | `POST /v1/dids/:did/deactivate` | `HelixClient.deactivateDID()` |
 
-Every write must be authorized by the server, and a server that configures no authorization for these routes refuses all of them. Deactivation is permanent — a deactivated DID resolves with `410`. Service endpoints must use HTTPS. Full request shapes are in the [HTTP API reference](../sdk/http-api.md).
+Every write must be authorized by the server, and a server that configures no authorization for these routes refuses all of them with `403 ADMIN_AUTH_REQUIRED`. The open-source server registers them with none, so there they are read-only. Deactivation is permanent — a deactivated DID resolves with `410`. Service endpoints must use HTTPS. Full request shapes are in the [HTTP API reference](../sdk/http-api.md).
+
+`helix did create` in the CLI is separate: it makes an issuer DID and key locally, in an encrypted wallet file, without calling the API.
 
 ## Identity is not authority
 
-A DID proves *who signed*. It says nothing about what that signer may do — that is the job of [agent credentials](./verifiable-credentials.md) and [grants](./delegation.md). Conflating the two is the mistake that makes raw Ed25519 signing look like a sufficient substitute for HelixID; see [Why not just use raw Ed25519?](../comparisons/why-not-just-use.md#ed25519-signing-is-simpler).
+A DID proves *who signed*. It says nothing about what that signer may do — that is the job of [capability attestations](./verifiable-credentials.md) and [grants](./delegation.md). Conflating the two is the mistake that makes raw Ed25519 signing look like a sufficient substitute for HelixID; see [Why not just use raw Ed25519?](../comparisons/why-not-just-use.md#ed25519-signing-is-simpler).

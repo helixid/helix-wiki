@@ -20,17 +20,21 @@ A caller's **effective scopes** are an intersection of three sets:
 
 | Set | Where it comes from |
 | --- | --- |
-| The agent's verified attestations | One `CapabilityAttestationCredential` per scope, on the agent's Entity Card |
-| The allowed action of the grant's last hop | The grant the agent carries with the request |
-| The service's catalog | The scopes the service names on its tools |
+| The agent's verified attestations | One `CapabilityAttestationCredential` per scope, on the agent's Entity Card, signed by its account |
+| The allowed action of the grant's last link | The grant the agent carries with the request |
+| The service's catalog | The scopes the service names on its tools (the gate passes every scope in `toolScopes`) |
 
-An agent is allowed a scope only when all three allow it. A grant cannot add a scope the agent is not attested for, and neither can add a scope the service does not offer.
+An agent is allowed a scope only when all three allow it. A grant cannot add a scope the agent is not attested for, and neither can add a scope the service does not offer. When an agent started the chain with a hand-off, the result is also cut to the scopes that starting agent holds.
+
+HelixID applies the same rule before a user is ever asked: a consent request for a scope the agent holds no active attestation for is refused with `403 CONSENT_GRANT_SCOPE_NOT_ALLOWED`.
 
 ### Acting without a grant
 
 An agent can call a service on its own attestations, with no grant. This is **own authority**. Its effective scopes are then its attestations that are in the service's catalog.
 
-A tool that needs the user's consent sets `requireDelegation`. A call to that tool without a grant is not allowed on own authority.
+Own authority applies only when the call carries no chain, its proof verified, and the agent's card names no `responsibleParty`. `createLocalVerifier` in `@helixid/mcp-middleware` allows it by default (`allowOwnAuthority: true`), and so does `LocalVerifierOptions` in `helix_mcp_middleware` (`allow_own_authority=True`). Pass `false` to turn it off. The lower-level verifier in `@helixid/sdk-js` (`kyaos.verifier.verify`) and in the Python SDK has it off unless asked.
+
+A tool that needs the user's consent sets `requireDelegation` (Python `require_delegation`). Own authority does not count for that tool: a call without a grant is answered with `needs_authorization` when the gate has that layer configured, and with `403 INSUFFICIENT_SCOPE` otherwise.
 
 ## Per-tool scopes
 
@@ -72,13 +76,19 @@ HelixMcpGate(
 
 The map is deny by default: a tool that is not in it is refused. A listed tool needs every scope in its list. See [MCP Integration](../integrations/mcp.md).
 
-The framework adapters add a convenience on the agent side: **LangChain / CrewAI** `filterToolsByScope(tools, client, agentDid)` (and its Python counterparts) drops tools the agent has no scope for, so the model is never offered a tool it cannot use. See [LangChain](../integrations/langchain.md) and [CrewAI](../integrations/crewai.md). Filtering is not enforcement; the gate is.
+The framework adapters add a convenience on the agent side: a filter that drops tools the agent has no scope for, so the model is never offered a tool it cannot use. In TypeScript it is `filterToolsByScope(tools, client, agentDid)` from `@helixid/langchain`; in Python, `filter_tools_by_scope(tools, client, agent_did)` from `helix_langchain` and `filter_crewai_tools_by_scope` from `helix_crewai`. They read the agent's scopes through `HelixClient.listVCs` / `list_vcs`. See [LangChain](../integrations/langchain.md) and [CrewAI](../integrations/crewai.md). Filtering is not enforcement; the gate is.
 
 ## When the agent is not yet authorized
 
-An agent that has a DID but no grant for a tool still sends a signed request proof. The service answers `needs_authorization` with a consent link. The user approves, and the agent retries with the resume token it was given.
+An agent that has a DID but no grant for a tool still sends a signed request proof. When the gate is set up with `createNeedsAuthorization`, it answers `needs_authorization` with:
 
-A `401` is only for callers with no DID.
+- `authorizationUrl` — a link to the service's own login or consent page (with `createServiceLoginConsent`, the service signs its user in there and then sends them to HelixID's consent page);
+- `resumeToken` — single use, bound to the agent, the tool and the scopes, valid for 600 seconds by default;
+- `scopes`, `expiresAt` and a `message`.
+
+The user approves, and the agent retries with the resume token and the new grant. With the KYA-OS runtime (`createKyaOs`) the challenge comes back as a signed tool result (HTTP `200`); without it, as HTTP `403`. See [the consent flow](./two-issuer-model.md#the-consent-flow).
+
+A `401` is only for a caller with no credential at all (`PROOF_MISSING`) or with a proof that does not verify (`PROOF_INVALID`). A verified caller whose scopes do not cover the tool gets `403`.
 
 ## Scope vocabulary is the service's
 
@@ -88,11 +98,13 @@ The service owns its catalog, because only it knows what its tools do.
 
 ## Replay protection
 
-A request proof is single-use. It carries a nonce, and the verifier refuses a nonce it has already seen. A proof also lives 60 seconds at most, and it is bound to one request body, so it cannot be reused for a different call.
+A request proof is single-use. It carries a nonce, and the verifier refuses a nonce it has already seen (`nonce_replayed`). A proof also lives 60 seconds at most (with 5 seconds of clock skew allowed), and it is bound to one request body through its request hash, so it cannot be reused for a different call.
+
+The verifier keeps seen nonces in memory by default, which covers one process. A service that runs more than one instance must share the store: set `KYAOS_NONCE_STORE` to `redis` (with `KYAOS_REDIS_URL`) or `dynamo` (with `KYAOS_DYNAMO_TABLE`). See [MCP Integration](../integrations/mcp.md#replay).
 
 ## Service binding
 
-A request proof is bound to one service through its audience, the service's DID. The verifier refuses a proof whose audience is not its own DID, so a proof signed for one service is not accepted by another. A grant is bound the same way: it names the service it is for.
+A request proof is bound to one service through its audience, the service's DID. The verifier refuses a proof whose audience is not its own DID (`audience_mismatch`), so a proof signed for one service is not accepted by another. A grant is bound the same way: it names the service it is for.
 
 ## Policy engines
 

@@ -3,43 +3,46 @@ id: two-issuer-model
 title: Who Issues What
 sidebar_label: Who Issues What
 sidebar_position: 4
-description: The parties behind an agent's authority — the account that issues its identity, the attestations that cap its scopes, and the grant that says what it may do at one service.
+description: The parties behind an agent's authority — the account that signs the attestations capping its scopes, and the user or agent that signs the grant saying what it may do at one service.
 ---
 
 # Who Issues What
 
 :::info[More than one party, on purpose]
-An agent's authority does not come from one issuer. Its identity, its attested scopes and its grant at a service are separate credentials, signed by separate keys. Collapsing them into one issuer changes the security properties, not just the wording.
+An agent's authority does not come from one issuer. Its attested scopes and its grant at a service are separate credentials, signed by separate keys. Collapsing them into one issuer changes the security properties, not just the wording.
 :::
 
-| | Agent credentials | Grant |
+| | Capability attestations | Grant |
 | --- | --- | --- |
-| Credential types | One `AgentIdentityCredential`, and one `CapabilityAttestationCredential` per scope | A signed delegation chain: a root hop, and optionally further hops |
-| Says | Who the agent is, and what it may do at most | What the agent may do at one service, and for whom |
-| When | Once, when the agent is created | When the party the agent acts for approves it |
+| Credential types | One `CapabilityAttestationCredential` per scope | A signed delegation chain: a first link, and optionally further links |
+| Signed by | The account that controls the agent's DID | A user at consent, or an agent that hands work on |
+| Says | What the agent may do at most, and how far it may hand work on | What the agent may do at one service, and for whom |
+| When | When the agent is created, and whenever its account adds a scope | When a user approves at consent, or when an agent hands work on |
 | Where it lives | On the agent's Entity Card (`card.json`) | Carried by the agent with each request |
 | Valid at | Any service | Only the service it names |
 
-A grant can never widen what the agent's credentials attest, and the agent can never act for a user beyond what that user approved at that service.
+The agent itself is its [DID](./dids-and-identity.md). It has no identity credential.
+
+A grant can never widen what the agent's attestations allow, and the agent can never act for a user beyond what that user approved at that service.
 
 ## Why separate
 
 A single issuer would have to answer questions that belong to different parties:
 
-- *"Is this a real agent, and what class of thing is it?"* — the agent's account knows this. It created the agent.
+- *"Is this a real agent, and what may it ever do?"* — the agent's account knows this. It created the agent.
 - *"Do I, the user, want this agent doing that at this service?"* — only the user can answer this.
 
-Merging them would mean the party that created the agent effectively granting consent on the user's behalf, to services it has no relationship with. The split keeps the consent decision with the person who gives it.
+Merging them would mean the party that created the agent effectively granting consent on the user's behalf, to services it has no relationship with. The split keeps the consent decision with the person who gives it. HelixID does not sign it either: the grant is signed with a key HelixID keeps for that user at that one service, and only when the user presses Allow.
 
 It also means a service does not have to accept a scope vocabulary from anyone else. The service owns its scope catalog.
 
-## The agent's credentials
+## The agent's attestations
 
-The agent's **identity credential** is issued by its account's DID: the `controller` named in the agent's DID document. It is not issued by HelixID. Its revocation entry sits on the account's status list, which is signed with the account's key and hosted by the HelixID API.
+The agent's **attestations** say which scopes it may use, one credential per scope. They are signed by its account's DID: the `controller` named in the agent's DID document. Each one's revocation entry sits on the account's status list, which is signed with the account's key and hosted by the HelixID API. Each one also carries the agent's `maxDelegationDepth`.
 
-The agent's **attestations** say which scopes it may use, one credential per scope. A service chooses which attestation issuers it accepts with the verifier's `trustedIssuers` setting; the default accepts any.
+A service chooses which attestation issuers it accepts with the verifier's `trustedIssuers` setting; the default accepts any.
 
-Both are published on the agent's Entity Card. See [Agent Credentials](./verifiable-credentials.md).
+They are published on the agent's Entity Card. See [Agent Credentials](./verifiable-credentials.md).
 
 ## Services
 
@@ -56,48 +59,61 @@ curl -X POST "$HELIX_API_URL/v1/services" \
   }'
 ```
 
-That DID is what agents name as the `audience` of every request proof, and it is the target every grant for that service names.
+On a self-hosted server this needs the admin key; on the hosted service an account enrolls its services in the console. That DID is what agents name as the `audience` of every request proof, and it is the target every grant for that service names.
 
 ## Grants
 
-A grant is a chain of signed hops.
+A grant is a chain of signed links. HelixID never signs the first one. A chain starts in one of two ways:
+
+- **At user consent.** The user approves on HelixID's consent page, and the grant is signed with a key HelixID keeps for that user at that service.
+- **With a hand-off an agent signs itself.** The agent signs a first link to another agent with its own key (`kyaos.handOff`). See [Delegation & Grants](./delegation.md#handing-work-to-another-agent).
+
+Every link carries `onBehalfOf` (the issuer of the first link) and `issuerType` (`user` or `agent`), so a verifier knows who the chain acts for and who started it.
 
 | Step | API |
 | --- | --- |
-| Issue the root hop | `POST /v1/grants` |
-| Delegate further, under an existing hop | `POST /v1/grants/:id/hops` |
-| Read the chain that ends at a hop | `GET /v1/grants/:id/chain` |
-| Revoke a hop and every hop below it | `DELETE /v1/grants/:id` |
+| Add a link under a stored one | `POST /v1/grants/:id/hops` |
+| Read the chain that ends at a link | `GET /v1/grants/:id/chain` |
+| Revoke a link and every link below it | `DELETE /v1/grants/:id` |
 
-The root hop names who issues it, the agent it is for, the service it is for, and the actions it allows. It is issued by the party the agent acts for: the account that owns the agent, or the user who gave consent. Each further hop may allow what its parent allows or less, never more.
+Each further link may allow what its parent allows or less, never more.
 
 ### The consent flow
 
 An agent wants to act for a user at a service the user has not yet approved it for:
 
 1. The agent calls the service. It has a DID, so it sends a signed request proof, but it carries no grant.
-2. The service answers `needs_authorization`, with a consent link and a resume token.
-3. The user opens the link and approves.
-4. The agent retries with the resume token. The service verifies the new grant and the call runs.
-5. Later calls carry the grant. The user is not asked again.
+2. The service answers `needs_authorization`, with a link to its own login or consent page and a resume token.
+3. The service signs its user in, then creates a consent request at HelixID (`POST /v1/consent/requests`, signed by the service) and sends the user to HelixID's consent page, `/consent/:id`, with a **consent pass**: a short token the service signs, valid for at most 120 seconds and usable once. HelixID runs no login for end users; the page opens only with that pass.
+4. The page lists each requested scope as a checkbox, ticked to start with. The user can untick any of them. The user also picks how long to allow it: 5 minutes, 1 hour, 1 day, 7 days, 30 days, or the longest the service asked for. A fixed duration is offered only when it ends before the service's limit.
+5. The user presses **Allow** (or **Decline**). HelixID signs **one** grant with the user's key, for the scopes left ticked and the chosen duration. Its `issuerType` is `user`.
+6. The agent fetches the grant and retries with the resume token. The service verifies the new grant and the call runs.
+7. Later calls carry the grant. The user is not asked again until it ends. A grant is never renewed: when it ends, the user is asked again.
 
-A plain `401` is only for callers with no DID at all.
+HelixID checks the request against the agent's attestations before any user sees it. A scope the agent holds no active capability attestation for is refused with `403 CONSENT_GRANT_SCOPE_NOT_ALLOWED`. (HelixID skips this check for an agent it did not onboard itself.)
+
+A service can ask HelixID to reuse a live grant (`reuseLiveGrant`). When this user already gave this agent a live grant covering every requested scope, the request is approved at once and the user sees no page.
+
+**Withdrawing.** The user withdraws consent at the service, or by telling the agent. Either one sends HelixID a withdrawal it signs (`POST /v1/consent/withdrawals`); no other signer is accepted. On the hosted service the account that owns the agent can also withdraw a grant from the console. Withdrawal revokes the grant and every link below it; the revocation is signed with the user's key.
+
+A plain `401` is only for callers with no credential at all, or with a proof that does not verify.
 
 ## Rules the verifier enforces
 
 These are design invariants, not configuration:
 
-- **Effective scopes are an intersection.** The verified attestations ∩ the allowed action of the grant's last hop ∩ the service's catalog.
+- **Effective scopes are an intersection.** The verified attestations ∩ the allowed action of the grant's last link ∩ the service's catalog.
 - **A grant is for one service.** It names the service's DID as its target. A grant for another service is refused.
 - **A grant never widens the agent's credentials.** The verifier intersects the grant with the agent's attestations on every call.
-- **A hop never widens its parent.** A chain with a hop that allows more than the hop above it is refused.
-- **Each hop is individually revocable.** Revoking a hop revokes every hop below it. See [Revocation](./revocation.md).
+- **A link never widens its parent.** A chain with a link that allows more than the link above it is refused.
+- **A hand-off gives nothing its starter lacks.** An agent that starts a chain must hold every scope its first link hands on.
+- **Each link is individually revocable.** Revoking a link revokes every link below it. See [Revocation](./revocation.md).
 
 ## Acting without a grant
 
-An agent can also call a service on its own attestations, with no chain. This is **own authority**. The agent gets the scopes it is attested for that are in the service's catalog.
+An agent can also call a service on its own attestations, with no chain. This is **own authority**. The agent gets the scopes it is attested for that are in the service's catalog. The gate's verifier allows it by default (`allowOwnAuthority: true`).
 
-A tool that needs the user's consent sets `requireDelegation`. A call to that tool without a grant is answered with `needs_authorization`.
+A tool that needs the user's consent sets `requireDelegation`. A call to that tool without a grant is answered with `needs_authorization`. See [Authorization & Scopes](./authorization-and-scopes.md#acting-without-a-grant).
 
 ## Seeing it run
 
