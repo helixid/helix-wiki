@@ -2,7 +2,7 @@ import useBaseUrl from '@docusaurus/useBaseUrl';
 import React, {type ReactNode} from 'react';
 
 type FigureProps = {
-  /** Path under static/, e.g. "img/helixid-flow.svg". No leading slash. */
+  /** Path under static/, e.g. "img/diagram.svg". No leading slash. */
   src: string;
   alt: string;
   /** Optional caption rendered under the image. */

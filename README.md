@@ -62,7 +62,7 @@ docs/                  All page content. One folder per sidebar group.
 ├── concepts/          DIDs, credentials, delegation, revocation
 ├── architecture/      System design, performance, ADRs
 ├── sdk/               Package-by-package API reference
-├── integrations/      LangChain, MCP
+├── integrations/      MCP, LangChain, CrewAI
 ├── examples/          The runnable demos
 ├── self-hosting/      Running the issuer yourself
 ├── comparisons/       Why not OAuth / API keys / raw Ed25519
