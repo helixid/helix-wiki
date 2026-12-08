@@ -60,7 +60,7 @@ Node 20+. `.nvmrc` pins the version the project uses — run `nvm use` to match 
 docs/                  All page content. One folder per sidebar group.
 ├── get-started/       Introduction, quick start, installation
 ├── concepts/          DIDs, credentials, delegation, revocation
-├── architecture/      System design, layers, performance, ADRs
+├── architecture/      System design, performance, ADRs
 ├── sdk/               Package-by-package API reference
 ├── integrations/      LangChain, MCP
 ├── examples/          The runnable demos
@@ -99,8 +99,8 @@ badge, it's available in the current release. Anything unshipped belongs in
 
 - Verification is **not** "offline" unqualified — the claim is *no synchronous call
   to the issuer to authorize this specific request*.
-- There are **two** issuer roles, not one — the platform issues the agent's ceiling,
-  the service provider issues the user's consent grant, and they are never merged.
+- An agent's authority does **not** come from one issuer — its credentials say what
+  it may do at most, a grant says what it may do at one service, and they are never merged.
 
 **MDX has sharp edges.** These fail confusingly:
 

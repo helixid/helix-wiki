@@ -8,7 +8,9 @@ description: Run the HelixID Console against your own API — browse agents, onb
 
 # Operator Console
 
-The Console is the operator view over a running HelixID server — browse agents, onboard new ones, revoke credentials, and read the audit trail without hitting the API by hand. It lives in [`helix-console`](https://github.com/helixid/helix-console).
+The Console is the operator view over a running self-hosted HelixID server — browse agents, onboard new ones, revoke credentials, and read the audit trail without hitting the API by hand. It lives in [`helix-console`](https://github.com/helixid/helix-console).
+
+This page is about the open-source Console you run yourself. The console of the hosted service is at [app.helixid.dev](https://app.helixid.dev).
 
 It has **no backend of its own.** It is a static React app, and everything it shows comes from a running server over HTTP. All API access goes through one module, `src/api/client.ts`, which calls the admin endpoints with `fetch` and sends the admin key as `x-admin-api-key`. It does not import `@helixid/sdk-js`; its request and response types are defined locally. It holds no credential logic.
 
@@ -112,19 +114,19 @@ The Console has a login page and three screens. Its reach is bounded by the admi
 | --- | --- | --- |
 | `/login` | Login | The access gate. Any other route redirects here until you sign in |
 | `/agents` | Agents | The default screen. Lists each agent's latest credential — name, DID, scopes, status, delegation — from `GET /v1/vcs` |
-| `/enroll` | Enroll an agent | Onboards an agent in one click |
+| `/enroll` | Enroll an agent | Creates an agent and shows the `helix init` command for it |
 | `/audit` | Audit & Governance | The most recent 100 audit events from `GET /v1/audit-log`, newest first |
 
 **Agents.** Click a row for the detail panel: the full credential, the credential history for that DID, and a **Revoke** button, which calls `POST /v1/vcs/:vcId/revoke`. The status badge changes only after the API confirms and the detail is fetched again.
 
-**Enroll.** Enter an agent name, at least one requested scope, optional domains, and an optional maximum delegation depth, then click **Onboard now**. The Console mints an enrollment token (`POST /v1/enrollment-tokens`) and immediately redeems it (`POST /v1/onboard`), then shows the new agent's DID with a link to the Agents screen. The token is never displayed, and there is nothing to copy into an agent process or wait for: the server generates and holds the agent's key. The scope field suggests a few common scopes, but scopes are free-text and you can type your own.
+**Enroll.** Enter an agent name, at least one requested scope, optional domains, and an optional maximum delegation depth, then click **Onboard now**. The Console creates the agent (`POST /v1/agents`) as one that holds its own key, with its DID document and card hosted by the server. It then shows the enrollment token and the `helix init` command to run on the agent's host. The key is generated there and never leaves it; the agent is active as soon as `helix init` finishes. **Make discoverable** is on by default: it lists the agent in the agent registry and gates no access. The scope field suggests a few common scopes, but scopes are free-text and you can type your own.
 
 **Audit.** Entries that carry a subject DID link to the Agents screen filtered to that DID.
 
-Nothing updates in real time. Each screen has a **Refresh** button. There is no services screen, and no view of a presentation's contents.
+Nothing updates in real time. Each screen has a **Refresh** button. There is no services screen.
 
 :::note[The repository README is behind the code]
-At the time of writing, the README in `helix-console` still describes a Services screen, an enrollment token shown on screen with an onboarding poll, and a client that wraps `HelixClient`. None of those are in the source on `main`; this page follows the source.
+The README in `helix-console` may describe screens that are not in the source on `main`. This page follows the source.
 :::
 
 :::danger[The login is an access gate, not a security boundary]

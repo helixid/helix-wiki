@@ -11,21 +11,21 @@ description: Honest comparisons — where OAuth, API keys, and raw signing are t
 :::note[HelixID is complementary to OAuth, not a replacement for it]
 Inside one organization, OAuth and your identity provider work well — keep using them. HelixID takes over when an agent crosses into a service owned by someone else: cross-org trust, delegation chains, and auditable credentials. Neither replaces the other, and any copy implying otherwise is overselling.
 
-The two also coexist on one server: [`@helixid/mcp-middleware`](../integrations/mcp.md) accepts HelixID presentations and standard OAuth bearer tokens side by side.
+The two also coexist on one server: [`@helixid/mcp-middleware`](../integrations/mcp.md) accepts HelixID agents and standard OAuth bearer tokens side by side.
 :::
 
 ## "Our identity provider already gives agents an identity"
 
-It does, and inside your own company that is the right tool. Directory-based agent identity is a **badge**: it opens doors in your own building, and every check goes back to your own directory.
+It does, and inside your own company that is the right tool. Directory-based agent identity works where every check goes back to your own directory.
 
-A badge does not travel. When your agent calls a partner's API, the partner cannot check your directory, and you would not want every partner to hold an account in it. What an agent needs at that boundary is closer to a **passport and a visa**: an identity issued once that any service can check from published keys, and a permission that the destination service itself grants after its user says yes.
+It does not travel. When your agent calls a partner's API, the partner cannot check your directory, and you would not want every partner to hold an account in it. What an agent needs at that boundary is a DID and a grant: an identity issued once that any service can check from published keys, and a permission for that one service, given by the user it acts for.
 
-| | Badge (directory identity, OAuth inside one tenant) | Passport + visa (HelixID) |
+| | Directory identity, OAuth inside one tenant | DID + grant (HelixID) |
 | --- | --- | --- |
-| Who can verify it | Services registered with the same identity provider | Any service, from the issuer's public DID document |
+| Who can verify it | Services registered with the same identity provider | Any service, from the agent's public DID document and Entity Card |
 | Crossing to another company | Federation set up between the two, per pair | No federation; the service decides which issuers it accepts |
-| Who grants access at the destination | The caller's identity provider, by policy | The destination service, after its own user consents |
-| Checking a request | Token issued or introspected by the caller's provider | Signature check against static, cacheable documents |
+| Who grants access at the destination | The caller's identity provider, by policy | The user, at the destination service |
+| Checking a request | Token issued or introspected by the caller's provider | Signature checks against static documents |
 
 ## "OAuth/JWT already does this"
 
@@ -39,7 +39,7 @@ JWT claims are custom per system — there's no standard way for Service C to ve
 | --- | --- | --- |
 | Simple internal API call, no delegation, cached token | **Use OAuth** — it is faster and simpler | Added complexity for no benefit |
 | Cross-org call with no prior integration | Requires bilateral federation setup | Portable credential, verified from the issuer's static documents |
-| Multi-hop delegation chain | A token exchange with the issuer per hop | One presentation carries the whole chain; each hop is a signature check |
+| Multi-hop delegation chain | A token exchange with the issuer per hop | One request carries the whole chain; each hop is a signature check |
 | Revocation | Rotate, or introspect on every call | One bit in a cacheable shared bitstring |
 | Auditability across org boundaries | Separate logs on each side | A signed chain either side can verify |
 
@@ -65,7 +65,7 @@ Ed25519 proves **"this key signed this payload."** HelixID proves **"Organizatio
 
 Simple signing gives you cryptographic proof of *origin*. Verifiable credentials give you cryptographic proof of *delegated authority*. These are fundamentally different properties, and the gap between them is exactly where agent authorization lives: a signature tells a verifier who is calling, never what they were permitted to do or whether that permission still stands.
 
-If both parties already share a trust context and no delegation is involved, raw signing is a reasonable choice — which is why HelixID includes it as [Layer 3](../architecture/hybrid-layers.md) rather than arguing against it.
+If both parties already share a trust context and no delegation is involved, raw signing is a reasonable choice.
 
 ## "Verified ≠ Trusted"
 

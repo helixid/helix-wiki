@@ -32,17 +32,14 @@ pnpm --filter @helixid/example-mcp-order-management... build
 pnpm --filter @helixid/example-mcp-order-management demo
 ```
 
-The server prints what it accepts:
+The server prints its address, then what it accepts:
 
 ```text
 order-management MCP server on http://localhost:3700/mcp
-  HelixID VPs: off (set HELIX_API_URL)
-  OAuth:       DEMO tokens demo-reader, demo-admin
-  Audit:       off (set HELIX_API_URL + HELIX_API_KEY)
 ```
 
-`demo-reader` holds `orders:read`; `demo-admin` holds `orders:read` and `orders:admin`. Demo mode only starts on a
-loopback address.
+Demo mode accepts fixed bearer tokens. `demo-reader` holds `orders:read`; `demo-admin` holds `orders:read` and
+`orders:admin`. Demo mode only starts on a loopback address.
 
 ## 2. Call a tool with no credentials
 
@@ -58,12 +55,12 @@ curl -i "${H[@]}" $MCP -d '{"jsonrpc":"2.0","id":1,"method":"tools/call",
 
 ```text
 HTTP/1.1 401 Unauthorized
-www-authenticate: Bearer resource_metadata="http://localhost:3700/.well-known/oauth-protected-resource/mcp", HelixVP resource_metadata="http://localhost:3700/.well-known/oauth-protected-resource/mcp"
+www-authenticate: Bearer resource_metadata="http://localhost:3700/.well-known/oauth-protected-resource/mcp", KyaOS resource_metadata="http://localhost:3700/.well-known/oauth-protected-resource/mcp"
 ```
 
-The tool never ran. The `WWW-Authenticate` header names both ways in — an OAuth bearer token or a HelixID presentation
-— and points at the server's [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728) metadata, which is how a standard MCP
-OAuth client discovers where to get a token:
+The tool never ran. The `WWW-Authenticate` header names both kinds of caller — an OAuth bearer token or a HelixID agent's
+signed request proof — and points at the server's [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728) metadata, which is
+how a standard MCP OAuth client discovers where to get a token:
 
 ```bash
 curl -s http://localhost:3700/.well-known/oauth-protected-resource/mcp
@@ -106,10 +103,12 @@ refunded: that is business logic, not authorization. Orders live in memory and r
 
 ## Next steps
 
-- **HelixID agents and the audit log.** Restart the sample with `HELIX_API_URL` and `HELIX_API_KEY` pointing at a HelixID
-  API you run locally, and `SERVICE_DID` set to the server's DID. Agent presentations are then verified by that API, and
-  every decision appears under **Audit** in the console as *Access Granted* or *Access Denied*. The sample's README
-  lists every variable.
+- **HelixID agents.** Restart the sample with `SERVICE_DID` set to the server's DID. Every tool call that carries an
+  agent's request proof is then verified in the server's own process: the proof, the agent's credentials and their
+  revocation status. The HelixID API is not asked per call. The sample's README lists every variable.
+- **The audit log.** Set `HELIX_API_KEY` to the service's API key. The gate sends audit by itself; there is no audit
+  set-up step. At startup it prints `HelixID: audit OK` or the exact reason. A failed audit write logs a warning and
+  the tool call still runs.
 - **A real authorization server.** Drop demo mode and set `OAUTH_ISSUER`. The issuer URL is enough: its keys are read
   from its metadata, and access tokens must be JWTs whose audience is the server's MCP URL (`MCP_RESOURCE`). For an
   authorization server that issues opaque tokens, add `OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET` and tokens are checked

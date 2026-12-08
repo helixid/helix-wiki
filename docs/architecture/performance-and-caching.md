@@ -10,58 +10,48 @@ description: Where the latency actually is, what is cached and for how long, and
 
 > "DLT is slow" is the first objection. Here is where the time actually goes.
 
-Any ledger latency exists only on the **write path** — anchoring a DID. The **verification path**, which is what matters for real-time agent interactions, never writes to a ledger, and with `did:key` or `did:web` never reads one either.
+Any ledger latency exists only on the **write path** — anchoring a DID. The **verification path**, which is what matters for real-time agent interactions, never writes to a ledger, and with `did:web` never reads one either.
 
 ## What a verification costs
 
-With the current SDKs, `verifyVP()` is an HTTP call to a HelixID API (`POST /v1/vp/verify`) that the verifier chooses and trusts. There is no in-process verification path in the SDK. So the cost of one verification is one round trip to that API, plus whatever the API has to fetch that it does not already have cached.
+A service verifies each call in its own process, inside the gate. There is no call to the HelixID API per request. The cost of one verification is signature checks, plus whatever public documents the verifier has to read.
 
-| Step | Where it runs | Network hop? | Cached? |
-| --- | --- | --- | --- |
-| Verifier calls `POST /v1/vp/verify` | Verifier → HelixID API | Yes, always | No. One call per verification, unless you use a [session token](#session-token-bridge). |
-| Resolve the holder's and each issuer's DID | Inside the API | `did:key`: none. `did:web`: one HTTPS GET. `did:hedera`: one mirror-node GET. | Yes, in process: 5 minutes for `did:web`, 15 minutes for `did:hedera`. |
-| Check signatures on the VP, each credential, and each delegation link | Inside the API | No. CPU only. | Not needed. |
-| Check revocation against a status list this API hosts | Inside the API | No. Read from the API's own store. | Yes: the status-list cache below. |
-| Check revocation against a status list hosted elsewhere | Inside the API | One HTTPS GET per credential that points at it. | No. Fetched on every verification. |
-| Write the `VP_VERIFIED` / `VP_REJECTED` audit event | Inside the API | Database write. | No. |
+| Step | Where it runs | Network hop? |
+| --- | --- | --- |
+| Check the request proof: signature, audience, request body, window | Inside the service | No. CPU only. |
+| Check the nonce against the replay store | Inside the service | Only if the store is shared (Redis, for example). The default is in memory. |
+| Resolve the agent's DID document | Inside the service | One HTTPS GET for `did:web`. |
+| Read the agent's Entity Card | Inside the service | One HTTPS GET. |
+| Check the attestations, and each hop of a grant | Inside the service | No, beyond resolving each signer's DID document. |
+| Check revocation | Inside the service | One HTTPS GET per status list read. |
 
-So a warm verification of credentials issued by the same instance is one round trip from the verifier, signature checks, and a database write. A cold one adds a document fetch per uncached DID.
+This page does not publish millisecond figures. The numbers depend on where the service sits relative to the documents it reads, and on how long the grant's chain is. Measure in your own deployment.
 
-This page does not publish millisecond figures. The numbers depend on where the verifier sits relative to the API, on the storage backend, and on how many credentials and delegation links the presentation carries. Measure in your own deployment.
+An agent with a Helix-held key adds one call of its own before the request: it asks HelixID to sign the proof. An agent that holds its own key signs locally.
 
 ### What is never on the path
 
-Nothing in verification asks the *issuer* to vouch for this specific request. The issuer signed the credential in advance; the verifier's API checks that signature and reads a status list. Compare a token-introspection design, where every check is a call to the party that issued the token, and that call cannot be cached because being asked fresh is its entire purpose. A status list is one shared static document covering every credential from that issuer, so it caches and can sit behind a CDN. See [what verification does and does not depend on](../concepts/offline-verification.md).
+Nothing in verification asks the *issuer* to vouch for this specific request. The credentials were signed in advance; the service checks those signatures and reads a status list. Compare a token-introspection design, where every check is a call to the party that issued the token, and that call cannot be cached because being asked fresh is its entire purpose. A status list is one shared static document, so it can sit behind a CDN. See [what verification does and does not depend on](../concepts/offline-verification.md).
 
-**Context:** an LLM inference call typically takes from hundreds of milliseconds to several seconds. One HTTP round trip for verification is small against that budget.
+**Context:** an LLM inference call typically takes from hundreds of milliseconds to several seconds. A few static-document reads are small against that budget.
 
 ## Where HelixID helps on latency, and where it does not
 
-Not on a single internal call. A cached OAuth token is checked in process, and a HelixID verification is a network call. For internal APIs inside one trust domain, OAuth is the simpler and faster choice.
+Not on a single internal call. A cached OAuth token is checked in process with no reads at all. For internal APIs inside one trust domain, OAuth is the simpler and faster choice.
 
-The case for HelixID is **delegation chains and cross-organization calls**. A delegated credential embeds its whole chain, so the verifier checks every hop in the one verify call, without asking any delegating agent or issuer to approve the request. The number of round trips from the verifier stays at one however long the chain is; what grows is signature checks and, on a cold cache, DID lookups. See [Comparisons](../comparisons/why-not-just-use.md).
+The case for HelixID is **delegation chains and cross-organization calls**. The request carries its whole chain, so the service checks every hop itself, without asking any delegating agent or issuer to approve the request. What grows with the chain is signature checks and DID lookups, not calls to an authorization server. See [Comparisons](../comparisons/why-not-just-use.md).
 
 ## Caching architecture
 
-There are three separate caches. They have different owners and different knobs.
+### 1. The service's verifier
 
-### 1. The verifier's DID resolver cache
+The verifier inside the gate has a status cache for the status lists it reads (`statusCache`), and a replay store for nonces (`nonceStore`). Both default to memory in the one process. With several instances of a service, share them.
 
-Used inside `verifyVP`. In process memory only, fixed TTLs, no configuration.
-
-| Method | TTL |
-| --- | --- |
-| `did:web` | 5 minutes |
-| `did:hedera` | 15 minutes |
-| `did:key` | Not cached — the key is in the identifier |
-
-Deactivating a DID through the API evicts it from this cache on the instance that handled the request.
-
-The TTL is a security parameter as much as a performance one — it bounds how long a verifier can keep using a rotated or deactivated key.
+A cached status list is a revocation-latency dial: a revoked agent keeps working until the cached copy expires.
 
 ### 2. The API's DID and status-list caches
 
-Used by the API when it serves DID records (`GET /v1/dids/:did`) and the status list it hosts (`GET /v1/status-list/:listId`, and its own revocation checks during verification). These are two-layer caches:
+Used by the API when it serves DID records (`GET /v1/dids/:did`) and the status lists it hosts (`GET /v1/status-list/:listId`). These are two-layer caches:
 
 | Layer | What it is | When it is used |
 | --- | --- | --- |
@@ -85,25 +75,7 @@ Over-aggressive caching leads to use-after-revocation — a revoked agent keeps 
 
 ### 3. HTTP caching by whoever fetches from the API
 
-The API sets `Cache-Control` on the public documents it serves, so other verifiers, proxies, and CDNs may hold them:
-
-| Document | `max-age` |
-| --- | --- |
-| `/.well-known/did.json`, `/agents/:slug/did.json`, `/services/:slug/did.json` | 1 hour |
-| `GET /v1/status-list/:listId` | 5 minutes |
-| `GET /v1/sessions/public-key` | 1 hour |
-
-These are fixed in the route code. A party that honours them can see a revocation up to five minutes late and a changed DID document up to an hour late, independently of the TTLs above.
-
-Status lists hosted by *another* party are not cached by the API at all: it fetches them on each verification. That keeps revocation fresh for externally hosted lists and costs one request each time.
-
-## Session token bridge
-
-For high-frequency calls from the same agent, verify the presentation once with `session: true` and receive a short-lived EdDSA session token. Its public key is served at `GET /v1/sessions/public-key`, so later requests carrying the token can be checked without another call to `POST /v1/vp/verify`. See [Hybrid 3-Layer Design](./hybrid-layers.md).
-
-The session TTL is the same trade-off in a different place: a longer session means fewer verifications and a longer window in which a revoked credential still gets service. `JWT_SESSION_TTL_SECONDS` defaults to `600`.
-
-The signing key is generated when the API starts. A restart invalidates outstanding tokens, and each API instance has its own key.
+The API sets `Cache-Control` on the public documents it serves, so verifiers, proxies, and CDNs may hold them. A party that honours those headers can see a revocation or a changed DID document late, independently of the TTLs above.
 
 ## Cache adapters
 
@@ -129,18 +101,13 @@ See [Environment & Configuration](../self-hosting/configuration.md#cache).
 
 | Variable | Default | What it bounds |
 | --- | --- | --- |
-| `JWT_SESSION_TTL_SECONDS` | 600 | Session-token lifetime after one verification |
 | `DID_CACHE_L1_TTL_SECONDS` | 300 | Staleness window for a changed DID record, per instance |
 | `DID_CACHE_L2_TTL_SECONDS` | 900 | The same, in Redis |
 | `STATUS_LIST_CACHE_L1_TTL_SECONDS` | 60 | Staleness window for a revocation, per instance |
 | `STATUS_LIST_CACHE_L2_TTL_SECONDS` | 300 | The same, in Redis |
 
-Some lifetimes are fixed in code in `@helixid/core` 3.0.0 and are not configurable:
+One lifetime is fixed by design:
 
 | Lifetime | Value |
 | --- | --- |
-| A signed presentation | 5 minutes from signing. It is replayable to its one target service until then; the API does not track consumed `vpId`s. |
-| A challenge nonce | 5 minutes |
-| An enrollment token | Set per token with `expiry` (whole days) on `POST /v1/enrollment-tokens`; no expiry if omitted |
-
-`VP_TTL_SECONDS`, `CHALLENGE_TTL_SECONDS`, and `ENROLLMENT_TOKEN_TTL_SECONDS` are still accepted by the config schema but are not read. See [Environment & Configuration](../self-hosting/configuration.md#tokens-and-ttls).
+| A request proof | 60 seconds at most. It is bound to one request body and one service, and its nonce is accepted once. |

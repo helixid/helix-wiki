@@ -106,7 +106,7 @@ In `helix-core`, run `pnpm test:security` before opening any PR that touches ver
 
 See [Project Structure](../get-started/project-structure.md) for the full tree and which workspace owns what.
 
-The rule that matters most for contributors: **`helix-core` and the SDKs own everything cryptographic.** Adapters, integrations and examples must not hand-roll VP canonicalization, base58/base64url encoding, Ed25519 signing, or verification semantics.
+The rule that matters most for contributors: **`helix-core` and the SDKs own everything cryptographic.** Adapters, integrations and examples must not hand-roll canonicalization, base58/base64url encoding, Ed25519 signing, or verification semantics.
 
 ## Licensing of contributions
 

@@ -26,7 +26,7 @@ const BASE_URL = CUSTOM_DOMAIN ? '/' : `/${WIKI_REPO}/`;
 
 const config: Config = {
   title: 'HelixID Docs',
-  tagline: 'Passports and visas for AI agents: verifiable identity and authorization',
+  tagline: 'Verifiable identity and authorization for AI agents',
   // Compact transparent mark; the SVG swaps its strand colour for dark browser
   // chrome. New paths since the 2026-10 rebrand so cached orange favicons are
   // never reused. PNG fallback for browsers without SVG favicon support.

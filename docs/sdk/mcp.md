@@ -3,74 +3,108 @@ id: mcp
 title: "@helixid/mcp-middleware"
 sidebar_label: "@helixid/mcp-middleware"
 sidebar_position: 3
-description: Reference for @helixid/mcp-middleware — the MCP auth gate, OAuth validation, RFC 9728 helpers, audit sink and client helper.
+description: Reference for @helixid/mcp-middleware — the one-line MCP gate, the in-process verifier, OAuth validation and RFC 9728 helpers.
 ---
 
 # `@helixid/mcp-middleware`
 
-Server-side auth gate for **Model Context Protocol** servers — HelixID presentations and OAuth 2.1 bearer tokens,
-per-tool scopes, audit — and a client-side helper that attaches a presentation to an outbound tool call. For how the
-pieces fit together, see [MCP Integration](../integrations/mcp.md).
+The gate for **Model Context Protocol** servers. It verifies HelixID agents' request proofs in the service's own process, accepts OAuth 2.1 bearer tokens on the same server, enforces per-tool scopes and sends audit. For how the pieces fit together, see [MCP Integration](../integrations/mcp.md).
 
 ```bash
 npm install @helixid/mcp-middleware @helixid/sdk-js
 ```
 
-`@modelcontextprotocol/sdk` is an **optional peer dependency**: the middleware works on plain tool-call objects and never
-imports it. Everything below except `helixidMCPMiddleware`'s `requiredScopes`/`allowSelfSigned`/`expectedTargetService`
-and `attachHelixVP` is new in 0.4.0.
+`@modelcontextprotocol/sdk` is an **optional peer dependency**: the middleware works on plain request objects and never imports it. This page describes `@helixid/mcp-middleware` 1.0.0. The Python counterpart is `helix_mcp_middleware`, with the same names in snake case: see [Python SDK](./sdk-py.md#helix_mcp_middleware).
 
-## Exports
+## `helixMcpGate` — the one-line gate
+
+For an MCP server over Streamable HTTP, the whole HTTP side of the check is one middleware, for Express, Connect or `node:http`:
+
+```typescript
+import { helixMcpGate } from '@helixid/mcp-middleware';
+
+app.use(helixMcpGate({
+  resource: 'https://orders.example.com/mcp',
+  verifier: { serviceDid: 'did:web:orders.example.com' },
+  toolScopes: {
+    lookup_order: ['orders:read'],
+    refund_order: ['orders:admin'],
+  },
+}));
+// node:http: createServer((req, res) => gate(req, res, () => handleMcp(req, res)))
+```
+
+What the gate does:
+
+- serves the RFC 9728 metadata at `/.well-known/oauth-protected-resource<path>`;
+- reads each POST to the MCP path and passes every JSON-RPC request through the check;
+- lets the open methods through (`initialize`, `notifications/initialized`, `tools/list`), and requires a verified caller for every other;
+- answers a refusal with 401 / 403 / 400 and `WWW-Authenticate`;
+- answers an agent that has no grant for a tool with `needs_authorization`, when that is configured;
+- sends audit by itself;
+- passes every other path to `next()`.
+
+The verifier runs in the service's own process. It resolves the agent's DID document and Entity Card, and checks the request proof, the attestations, the grant and revocation status locally. The HelixID API is not asked per call.
+
+### Options
+
+| Option | Purpose |
+| --- | --- |
+| `resource` | This server's MCP endpoint URL, for example `https://orders.example.com/mcp`. Its path is gated, and the RFC 9728 metadata is served for it. Required. |
+| `verifier` | How agents' request proofs are verified: the verifier's settings, or a verifier built with `createLocalVerifier()`. Not needed for an OAuth-only server. |
+| `toolScopes` | `Record<toolName, scopes[]>`. Deny by default: an unlisted tool is refused; a listed tool needs every scope in its list (`[]` = any verified caller). |
+| `tools` | Per-tool settings. `{ refund_order: { requireDelegation: true } }` makes that tool need a grant: an agent's own attestations are not enough. |
+| `needsAuthorization` | Answers a call whose grant is missing or does not cover the tool with `needs_authorization` and a consent link, and verifies the retry that carries the resume token. Built with `createNeedsAuthorization()`. |
+| `oauth` | Accept bearer access tokens from one trusted authorization server, or an array of them (see `OAuthIssuerOptions`). |
+| `validateOAuthToken` | `(token) => Promise<AuthResult>`: your own bearer validation, for credentials no standard describes. Use this **or** `oauth`, not both. |
+| `authorizationServers`, `resourceName`, `scopesSupported` | Fields of the RFC 9728 metadata. |
+
+The full option list is in the [package README](https://github.com/helixid/helix-sdk-js/tree/main/mcp-middleware).
+
+### The verifier's settings
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `serviceDid` | required | This service's DID. A request proof must name it as its audience, and a grant must name it as its target. |
+| `trustedIssuers` | `'*'` | Which attestation issuers are accepted. `'*'` accepts any; a list accepts those DIDs only. |
+| `allowOwnAuthority` | `true` | Whether an agent may call on its own attestations, with no grant. A tool that needs the user's consent sets `requireDelegation` instead of turning this off. |
+| `nonceStore` | in memory | Where seen nonces are kept. Share one store across instances of the service. |
+
+A service does not have to bind the HelixID issuer to its status list to accept agents hosted by HelixID. An agent's identity credential is issued by its account's DID, and the verifier accepts the status list behind the agent's card when it is signed by that account.
+
+### Audit
+
+The gate sends audit by itself. There is no audit set-up step. It needs `HELIX_API_KEY` in the service's environment: an API key for this service, which can only write audit for this service.
+
+It sends to `https://api.helixid.dev`, and also to `HELIX_API_URL` when that is set to a different address, such as a self-hosted HelixID server. A failed audit write logs a warning and the tool call still runs. At startup the gate prints `HelixID: audit OK`, or the exact reason it is not.
+
+## Other exports
 
 | Export | Purpose |
 | --- | --- |
-| `helixidMCPMiddleware(options)` | Returns `(toolCall) => Promise<toolCall>`: authenticates the caller, authorizes the tool, audits, and resolves — or throws. |
-| `attachHelixVP(toolCall, options)` | Client side: signs a VP through the HelixID API and returns the call with it in `_meta["x-helix-vp"]`. |
+| `helixidMCPMiddleware(options)` | The same check without the HTTP layer, for hosts that wire it in themselves: authenticates the caller, authorizes the tool, and resolves — or throws. |
+| `createLocalVerifier(options)` | Builds the in-process verifier, to share between gates. |
+| `createNeedsAuthorization(options)` | Builds the `needsAuthorization` option. |
 | `createOAuthValidator(options)` | The validator behind the `oauth` option: one trusted issuer or several, JWTs routed by `iss`, opaque tokens sent to the one issuer configured for introspection. Discovers endpoints the entry leaves out. |
 | `createJwtValidator(options)` | One issuer, JWT access tokens checked against its JWKS. Needs `jwksUri`. |
 | `createIntrospectionValidator(options)` | One issuer, tokens checked by RFC 7662 introspection. Needs `introspection.endpoint`. |
 | `entra(options)`, `auth0(options)`, `okta(options)`, `keycloak(options)` | Provider presets: each returns an `oauth` issuer entry. See [Provider presets](#provider-presets). |
-| `createHelixAuditSink(options)` | An audit sink that posts decisions to `POST /v1/audit-log/events`. |
 | `protectedResourceMetadataUrl(resource)` | The RFC 9728 metadata URL for a resource: `https://host/.well-known/oauth-protected-resource/<path>`. |
 | `buildProtectedResourceMetadata(input)` | The RFC 9728 metadata document to serve at that URL. |
 | `toHttpErrorResponse(error, { resourceMetadataUrl })` | Maps a middleware error to `{ status, headers: { 'WWW-Authenticate' }, body }`, or `undefined` if the error is not about the caller's credentials. |
+| `ProofError` | Error class for `PROOF_MISSING` and `PROOF_INVALID`. Its `reasons` are the verifier's reason codes. |
 | `MCPAuthError` | Error class for `CREDENTIAL_CONFLICT`, `OAUTH_TOKEN_INVALID`, `TOOL_NOT_PERMITTED`. |
-| `ToolScopeError` | The `INSUFFICIENT_SCOPE` error the middleware throws. Extends the sdk-js `InsufficientScopeError` and adds `requiredScope` (the first scope the caller lacked) and `requiredScopes` (everything the tool requires). |
+| `ToolScopeError` | The `INSUFFICIENT_SCOPE` error. Adds `requiredScope` (the first scope the caller lacked) and `requiredScopes` (everything the tool requires). |
 | `AuthorizationServerUnavailableError` | The authorization server could not be reached or gave an unusable answer (metadata, JWKS or introspection). Not a bad credential: answer 5xx, never 401. |
 
-Types: `MCPMiddlewareOptions`, `MCPToolCall`, `AttachHelixVPOptions`, `AuthResult`, `OAuthOptions`, `OAuthIssuerOptions`,
-`OAuthJwtOptions`, `OAuthIntrospectionOptions`, `ProviderIntrospection`, `AuditSink`, `ToolAuditEvent`,
-`HelixAuditSinkOptions`, `ProtectedResourceMetadata`, `ProtectedResourceMetadataInput`, `HttpErrorOptions`,
-`HttpErrorResponse`, `MCPAuthErrorCode`.
+## Where credentials are read
 
-## `MCPToolCall`
-
-What the middleware inspects. Pass the request's parts; the call is returned unchanged.
-
-| Field | Purpose |
+| Where | Credential |
 | --- | --- |
-| `name` | The tool being called. Required for `toolScopes` (a call without one is denied). |
-| `input` | The tool arguments. Never read for credentials. |
-| `_meta` | The MCP request's `params._meta`. Carries a VP as `_meta["x-helix-vp"]` (any transport, including stdio). |
-| `headers` | HTTP request headers (a Node headers object or a `Headers` instance), when serving over HTTP. |
+| The MCP request's `params._meta` (any transport, including stdio) | A HelixID agent's request proof, and its grant when it carries one |
+| `Authorization: Bearer <token>` | OAuth access token |
 
-Credential locations, checked together: `Authorization: HelixVP <vp>`, `X-Helix-VP: <vp>`, `_meta["x-helix-vp"]` (a
-VP, base64url-encoded JSON), and `Authorization: Bearer <token>` (OAuth). The scheme name is case-insensitive.
-
-## `MCPMiddlewareOptions`
-
-| Option | Purpose |
-| --- | --- |
-| `client` | `HelixClient` used to verify VPs through the HelixID API. Needed only to accept HelixID agents. |
-| `toolScopes` | `Record<toolName, scopes[]>`. Deny by default: an unlisted tool is rejected; a listed tool needs every scope in its list (`[]` = any authenticated caller). Takes precedence over `requiredScopes`. |
-| `requiredScopes` | Scopes required for every tool. Used only when `toolScopes` is not set. |
-| `expectedTargetService` | This server's DID. A VP signed for any other service is rejected, so it cannot be replayed here. |
-| `allowSelfSigned` | Accept self-issued credentials. Defaults to `false`. Development only. |
-| `oauth` | Accept bearer access tokens from one trusted authorization server, or an array of them (see `OAuthIssuerOptions`). Validated with `createOAuthValidator`. |
-| `validateOAuthToken` | `(token) => Promise<AuthResult>`: your own bearer validation, for credentials no standard describes (your own API keys presented as bearers). Resolve to accept, throw to reject. Use this **or** `oauth`, not both. |
-| `auditSink` | `(event: ToolAuditEvent) => void \| Promise<void>`, awaited before the tool runs. |
-| `onAuditError` | Called when the sink throws. The tool call still proceeds. |
-| `serviceDid` | Recorded on audit events. Defaults to `expectedTargetService`. |
+Tool arguments are never read for credentials. The agent side is `kyaos.withRequestProof()` in [`@helixid/sdk-js`](./sdk-js.md#the-request-proof).
 
 ## `AuthResult`
 
@@ -157,52 +191,29 @@ const requireHelix = helixidMCPMiddleware({
 
 | `code` | Thrown when | `toHttpErrorResponse` |
 | --- | --- | --- |
-| `VP_MISSING` | No credential anywhere. | 401, challenges without an error code |
-| `VP_INVALID_STRUCTURE` | A VP that is not base64url JSON, or a non-string `_meta` value. | 401 `invalid_token` |
-| `VP_VERIFICATION_FAILED` | The HelixID API did not verify the VP (signature, chain, expiry, target service, revocation). | 401 `invalid_token` |
+| `PROOF_MISSING` | No credential anywhere. | 401, challenges without an error code |
+| `PROOF_INVALID` | The verifier refused the request proof: a bad signature, another audience, another body, a replayed nonce, a revoked credential. | 401 `invalid_token` |
 | `OAUTH_TOKEN_INVALID` | A bearer token failed validation, or bearer tokens are not configured. | 401 `invalid_token` |
-| `CREDENTIAL_CONFLICT` | Different VPs in different places, two `Authorization` headers, or a VP plus a bearer token. | 400 `invalid_request` |
+| `CREDENTIAL_CONFLICT` | Two `Authorization` headers. | 400 `invalid_request` |
 | `INSUFFICIENT_SCOPE` | The caller lacks a required scope (`ToolScopeError`). | 403 `insufficient_scope`, with `scope="…"` |
 | `TOOL_NOT_PERMITTED` | `toolScopes` is set and the tool is not in it. | 403 `insufficient_scope` |
 
-Every mapped response carries two challenges in one `WWW-Authenticate` header, `Bearer …` and `HelixVP …`, each with
+Every mapped response carries two challenges in one `WWW-Authenticate` header, `Bearer …` and `KyaOS …`, each with
 `resource_metadata`. On a missing scope, each challenge also carries `scope="…"` listing every scope the tool requires
 (RFC 6750), so a client can ask its authorization server for them and retry once.
+
+An agent that has a DID but no grant for the tool is not answered with a plain refusal when `needsAuthorization` is
+set: it gets `needs_authorization` with a consent link and a resume token.
 
 Other errors map to `undefined`: handle them as server errors. That includes `AuthorizationServerUnavailableError`,
 thrown when the authorization server's metadata, JWKS or introspection endpoint cannot be reached or returns something
 unusable. The caller's token was not shown to be bad, so answer 5xx, never 401.
 
-## `ToolAuditEvent`
+## Removed since earlier releases
 
-| Field | Value |
+| Removed | Use instead |
 | --- | --- |
-| `event` / `result` | `AUTHZ_GRANTED` / `allowed`, or `AUTHZ_DENIED` / `denied` |
-| `timestamp`, `authMethod` | ISO time; `helixvp` or `oauth` |
-| `agentDid`, `vpId` | HelixID callers |
-| `oauthSubject` | OAuth callers |
-| `toolName`, `requiredScope` | The tool; on a denial, the scope that was missing |
-| `effectiveScopes`, `reason` | The caller's scopes; why it was denied |
-| `serviceDid` | This server |
-
-Only identified callers produce events. `createHelixAuditSink({ baseUrl, apiKey, serviceDid?, timeoutMs? })` posts them
-with `Authorization: Bearer <apiKey>` and `source: "mcp-middleware"`; an OAuth event needs a `serviceDid`.
-
-## `AttachHelixVPOptions`
-
-| Option | Required | Purpose |
-| --- | --- | --- |
-| `client` | Yes | `HelixClient`; the VP is signed by the HelixID API, which holds the agent's keys. |
-| `agentDid` | Yes | The agent presenting. |
-| `targetService` | Yes | Binds the VP to one verifier — the service's DID when it checks `expectedTargetService`. |
-| `userDid` | No | The user on whose behalf the agent is acting. |
-
-```typescript
-const call = await attachHelixVP(
-  { name: 'lookup_order', input: { orderId: 'ORD-1001' } },
-  { client, agentDid, targetService: 'did:web:mcp.example.com' },
-);
-await mcpClient.callTool({ name: call.name!, arguments: call.input, _meta: call._meta });
-```
-
-The input is left untouched; only `_meta` changes.
+| `attachHelixVP()`, `AttachHelixVPOptions` | `kyaos.withRequestProof()` in `@helixid/sdk-js`. There are no Verifiable Presentations. |
+| `Authorization: HelixVP`, the `X-Helix-VP` header, `_meta["x-helix-vp"]` | The request proof in the MCP request's `_meta`. |
+| The `client` and `allowSelfSigned` options | `verifier`. Verification runs in-process; no `HelixClient` is needed. |
+| `createHelixAuditSink()`, `createHelixAuditReporter()` | Nothing. The gate sends audit by itself. |

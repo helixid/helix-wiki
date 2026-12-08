@@ -34,7 +34,6 @@ const sidebars: SidebarsConfig = {
       label: 'Architecture',
       items: [
         'architecture/system-overview',
-        'architecture/hybrid-layers',
         'architecture/performance-and-caching',
         'architecture/design-decisions',
       ],

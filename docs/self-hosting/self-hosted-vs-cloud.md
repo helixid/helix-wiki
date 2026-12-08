@@ -13,13 +13,13 @@ description: What the open-source stack covers today, and what a managed offerin
 ## What the open-source stack covers
 
 - **DID methods** — `did:web` (default), `did:key` (local), and `did:hedera` (optional, via [`@helixid/did-hedera`](../sdk/did-hedera.md))
-- **Agent onboarding with server-side key custody** — one call, no wallet file, no key material in the agent process
-- **Presentation signing and verification** through the API, including delegation chains and consent rules
-- **Service enrollment and user-consent grants**, with [`@helixid/widget`](../sdk/widget.md) for the consent page
-- **Agent-to-agent delegation**, individually revocable
-- **Credential issuance and revocation**, with Bitstring Status List hosting
-- **Optional JWT session bridge** via the API (`POST /v1/vp/verify` with `session: true`)
-- **MCP middleware** — HelixID presentations and standard OAuth bearer tokens on the same server, per-tool scopes, audit
+- **Agents with a choice of key custody** — a Helix-held key, where the server signs when the agent asks, or the agent's own key (`helix init`)
+- **Agent credentials** — one identity credential and one attestation per scope, published on the agent's Entity Card
+- **Per-request proofs**, verified in the service's own process, including delegation chains
+- **Services and user consent** — a tool that needs consent answers `needs_authorization` with a consent link
+- **Grants and agent-to-agent delegation**, individually revocable
+- **Revocation**, with Bitstring Status List hosting
+- **The MCP gate** — HelixID agents and standard OAuth bearer tokens on the same server, per-tool scopes, audit
 - **LangChain/LangGraph and CrewAI** adapters, in TypeScript and Python
 - **Audit log** of every issuance, consent, verification and authorization decision
 - **Operator Console** — agents, onboarding, and the audit trail
@@ -34,15 +34,15 @@ cd helixid
 docker compose -f docker-compose.local.yml up --build helix-api
 ```
 
-Running from source is covered in [Installation & Modes](../get-started/installation-and-modes.md#running-the-issuer-api).
+Running from source is covered in [Installation & Modes](../get-started/installation-and-modes.md#running-the-server).
 
 You are responsible for:
 
 | Concern | Why it's yours |
 | --- | --- |
 | **The issuer signing key** | It is the trust anchor for every credential in your domain. Use a KMS, an HSM, or at minimum encrypted-at-rest storage with IAM-scoped access. |
-| **The custody master key** (`HOSTED_KEY_ENCRYPTION_KEY`) | Every agent and service key is encrypted under it. Lose it and those keys are unreadable; leak it with the database and every agent can be impersonated. |
-| **The admin key** | It authorizes issuing, revoking, and signing as any agent. Keep it in your backends, never in an agent. |
+| **The key-encryption key** (`HELIX_KEY_STORE_KEK`) | Every key the server holds for an agent or a service is encrypted under it. Lose it and those keys are unreadable; leak it with the database and every agent with a Helix-held key can be impersonated. Agents that hold their own key are not affected. |
+| **The admin key** | It authorizes creating agents, issuing grants, revoking, and asking the server to sign for any agent whose key it holds. Keep it in your backends, never in an agent. |
 | **Network exposure** | Some routes, including enrollment-token minting, are not key-gated. Put the API behind your own gateway and expose only what callers need. |
 | **Serving `/.well-known/did.json`** | With `did:web`, your domain *is* the trust root. Its TLS and DNS are part of your security model. |
 | **Hosting the status list** | Verifiers read it to check revocation. If it is unreachable, revocation checks fail. |
@@ -64,7 +64,7 @@ HelixID removes the need for *bilateral federation agreements* — metadata exch
 
 Today, self-hosted deployments use the first two. Each verifier decides which issuer DIDs it trusts.
 
-Verification itself does not apply an issuer allowlist: it proves a credential was signed by the issuer it names. Deciding that you accept agents from `did:web:partner.example` is a check your service makes on the verified result.
+By default the verifier accepts attestations from any issuer: it proves a credential was signed by the issuer it names. A service narrows that with the verifier's `trustedIssuers` setting, a list of the issuer DIDs it accepts.
 
 ## HelixID Cloud
 

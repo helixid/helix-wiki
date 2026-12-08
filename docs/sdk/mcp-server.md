@@ -14,7 +14,7 @@ A standalone **MCP server** that exposes HelixID operator workflows as tools: cr
 npm install -g @helixid/mcp-server
 ```
 
-Binary: `helix-mcp-server`. This page describes `@helixid/mcp-server` 0.2.2.
+Binary: `helix-mcp-server`. This page describes `@helixid/mcp-server` 0.2.3.
 
 :::note[Not the middleware]
 [`@helixid/mcp-middleware`](./mcp.md) is a library that *your* MCP server imports to authenticate callers. This package *is* an MCP server. Together they replace the earlier `@helixid/mcp` package.
@@ -59,7 +59,7 @@ Wallet, status list and credential paths are read and written on the machine tha
 | `did_create` | `helix did create` | Create a DID (`did:web` or `did:hedera`) and its encrypted wallet file. `did:web` also creates the initial status list unless `statusList` is `false`. |
 | `issuer_init` | `helix issuer init` | Load an issuer wallet and report its DID, public key and verification method. |
 | `status_list_create` | `helix status-list create` | Create a signed BitstringStatusList credential file. |
-| `vc_issue` | `helix vc issue` | Sign a `HelixAgentCredential` for an agent DID and assign it an index in the status list file. |
+| `vc_issue` | `helix vc issue` | Sign a credential for an agent DID and assign it an index in the status list file. |
 | `revoke` | `helix revoke` | Revoke a credential by flipping its bit in the status list file. |
 | `wallet_inspect` | `helix wallet inspect` | Report a wallet's DID, public key and stored credentials. Never returns the private key. |
 
@@ -134,7 +134,7 @@ Returns `did`, `publicKey` and `credentials` (`id`, `scopes`, `expires` for each
 
 ## What it does not do
 
-These tools work on local files with an issuer wallet's own key. They do not call a HelixID API, so they do not onboard agents, sign presentations, delegate, or issue consent grants. Those are API calls: see [`HelixClient`](./sdk-js.md) and, for onboarding from a shell, [`helix agent onboard`](./cli.md#onboarding-an-agent). There is no MCP tool for agent onboarding.
+These tools work on local files with an issuer wallet's own key. They do not call a HelixID API, so they do not create agents, sign request proofs, or issue grants. For those see [`@helixid/sdk-js`](./sdk-js.md) and, for onboarding an agent that holds its own key, [`helix init`](./cli.md#onboarding-an-agent-that-holds-its-own-key). There is no MCP tool for agent onboarding.
 
 :::caution[An MCP client that can call these tools can sign as your issuer]
 Whoever drives this server can issue and revoke credentials with the wallet it is pointed at. Run it only for MCP clients you would hand the CLI and the passphrase to, and keep the wallet file where the [Security Model](../security/security-model.md) says a trust anchor belongs.

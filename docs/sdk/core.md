@@ -8,7 +8,7 @@ description: The server-side package that holds HelixID's API implementation —
 
 # The core API layer
 
-`@helixid/core` is the package that holds HelixID's **API implementation** — Fastify route plugins, services, repositories, storage drivers, caching, key custody, audit, and the verification logic itself. It lives in [`helix-core`](https://github.com/helixid/helix-core) and is published on npm. The current version is **3.0.0**.
+`@helixid/core` is the package that holds HelixID's **API implementation** — Fastify route plugins, services, repositories, storage drivers, caching, key custody and audit. It lives in [`helix-core`](https://github.com/helixid/helix-core) and is published on npm. The current version is **4.1.0**.
 
 ```bash
 npm install @helixid/core
@@ -21,9 +21,9 @@ If you are building against HelixID, you want [`@helixid/sdk-js`](./sdk-js.md) o
 :::
 
 :::note[Version history]
-`@helixid/core` at **0.1.x** was an older, different package from before the repository split; anything still depending on `^0.1.5` is using that retired line. From 1.0.0 the name is the API layer described here. 2.0.0 retired agent self-custody (the server generates and holds agent keys). 3.0.0 removed the prepare/finalize grant flow and added custodial services and server-signed consent grants.
+`@helixid/core` at **0.1.x** was an older, different package from before the repository split; anything still depending on `^0.1.5` is using that line. From 1.0.0 the name is the API layer described here. 4.0.0 removed Verifiable Presentations: agents prove each call with a request proof, and `POST /v1/verify` runs the verifier. It also added the choice of key custody (a Helix-held key or the agent's own), the identity credential and per-scope attestations, Entity Cards, grants as chains of hops, and the agent registry.
 
-The open-source [`helixid`](https://github.com/helixid/helixid) server still pins `^2.0.1` on `main`. These docs describe 3.0.0.
+The open-source [`helixid`](https://github.com/helixid/helixid) server depends on `^4.1.0`. These docs describe 4.1.0.
 :::
 
 ## What lives here
@@ -31,19 +31,19 @@ The open-source [`helixid`](https://github.com/helixid/helixid) server still pin
 | Area | Responsibility |
 | --- | --- |
 | `routes/` | The HTTP surface as Fastify plugins — every endpoint in the [API reference](./http-api.md) |
-| `services/` | Business logic — DIDs, issuance, verification, agent onboarding, VP signing, delegation, service enrollment, consent grants, revocation |
-| `services/key-custody/` | Generates agent and service keys and keeps them encrypted (AES-256-GCM) |
+| `services/` | Business logic — DIDs, credentials, agents, services, key custody, grants, consent, revocation |
+| `services/custody/` | The custody choice, and the key store that keeps Helix-held keys encrypted (AES-256-GCM) |
 | `repositories/` | Persistence, behind an interface |
 | `storage/` | Storage drivers — SQLite and Postgres |
 | `cache/` | DID document and status-list caching: in-process, with an optional Redis second layer |
 | `audit/` | The [audit log contract](../security/security-model.md#audit-log-contract) |
 | `middleware/` | Error handling and request logging |
 | `hedera/` | Optional `did:hedera` support |
-| `core/` | Config schema, crypto, credential and presentation schemas, the DID resolver, and `verifyVP` |
+| `core/` | Config schema, crypto, credential schemas, the DID resolver |
 
 ## How a server uses it
 
-A server is a composition root: load config, pick storage and cache, construct the services, register the route plugins, listen. The package exports everything needed for that — `loadConfigFromEnv`, the repositories and services, `AesGcmKeyCustody`, `createDidCache` / `createStatusListCache`, `createHederaClient`, `errorHandler`, and the route plugins (`didRoutes`, `didWebRoutes`, `vcRoutes`, `statusListRoutes`, `vpRoutes`, `sessionRoutes`, `agentRoutes`, `serviceProviderRoutes`, `auditLogRoutes`). `src/server.ts` in the repository is a complete working example.
+A server is a composition root: load config, pick storage and cache, construct the services, register the route plugins, listen. The package exports everything needed for that — `loadConfigFromEnv`, the repositories and services, `AesGcmKeyCustody`, `createDidCache` / `createStatusListCache`, `createHederaClient`, `errorHandler`, and the route plugins (among them `didRoutes`, `didWebRoutes`, `vcRoutes`, `statusListRoutes`, `verifyRoutes`, `agentRoutes`, `serviceProviderRoutes`, `custodyRoutes`, `consentRoutes`, `entityCardRoutes`, `auditLogRoutes`). `src/server.ts` in the repository is a complete working example.
 
 Who may call a route is the one thing that differs between deployments, so the DID and service routes take an `authorize(request, action)` function. Without one they fall back to comparing `x-admin-api-key` with the configured admin key. See [HTTP API](./http-api.md#authentication).
 
@@ -57,28 +57,16 @@ See [Project Structure](../get-started/project-structure.md#how-helixid-and-heli
 
 ## Where signing and verification happen
 
-In the current model both are server-side, in this package:
+- **Signing.** For an agent with a Helix-held key, the default, the server signs when the agent asks: `POST /v1/agents/{did}/sign`. An agent that holds its own key signs in its own process, and the server never sees the key.
+- **Verification.** A service verifies each call in its own process, with the gate in [`@helixid/mcp-middleware`](./mcp.md). The server is not asked per call. `POST /v1/verify` runs the same verifier for callers that want HelixID to do it.
 
-- **Signing.** Agents and services hold no keys. The server signs presentations (`POST /v1/agents/:did/vp`), delegated credentials (`POST /v1/agents/:did/delegate`), and consent grants (`POST /v1/service-delegation-grants`) with keys it keeps in custody.
-- **Verification.** `verifyVP` runs here, behind `POST /v1/vp/verify`. The SDK's `verifyVP()` is an HTTP call to that route on a HelixID API the verifier chooses and trusts.
-
-The SDKs carry the client, the VP transport helpers, and scope checks. See [`@helixid/sdk-js`](./sdk-js.md).
+The SDKs carry the signers, the request proof and the verifier. See [`@helixid/sdk-js`](./sdk-js.md).
 
 :::warning[Never re-implement what the core owns]
-Adapters, middleware, and examples must not hand-roll VP canonicalization, base58/base64url encoding, Ed25519 signing, or verification semantics. Divergent crypto behaviour between two paths that are supposed to agree is a security bug, not a style problem. This is enforced in review — see [Coding Standards](../contributing/coding-standards.md).
+Adapters, middleware, and examples must not hand-roll canonicalization, base58/base64url encoding, Ed25519 signing, or verification semantics. Divergent crypto behaviour between two paths that are supposed to agree is a security bug, not a style problem. This is enforced in review — see [Coding Standards](../contributing/coding-standards.md).
 :::
 
 ## Cache TTLs
-
-Two caches exist, and they are separate.
-
-The **verifier's DID resolver** (used inside `verifyVP`) keeps resolved documents in process memory with fixed TTLs and no configuration:
-
-| DID method | TTL |
-| --- | --- |
-| `did:web` | 5 minutes |
-| `did:hedera` | 15 minutes |
-| `did:key` | Not cached — the key is in the identifier |
 
 The **API-side caches** for DID records and the hosted status list are configurable, with an optional Redis second layer. Their TTLs come from `DID_CACHE_L1_TTL_SECONDS`, `DID_CACHE_L2_TTL_SECONDS`, `STATUS_LIST_CACHE_L1_TTL_SECONDS`, and `STATUS_LIST_CACHE_L2_TTL_SECONDS`.
 

@@ -40,7 +40,7 @@ TypeScript throughout the Node repositories, with ESLint and Prettier configured
 This is the area with the strictest rules, and the one most likely to get a PR sent back:
 
 - **Never roll your own crypto.** The Node packages use the `@noble` libraries — `@noble/ed25519` and `@noble/hashes` in `@helixid/sdk-js`, plus `@noble/curves` in `@helixid/core` — and the Python SDK uses `pynacl` and `cryptography`. No other crypto dependency is accepted without a decision-log entry.
-- **`helix-core` and the SDKs own crypto.** Adapters, middleware, and examples must not hand-roll VP canonicalization, base58/base64url encoding, Ed25519 signing, or verification semantics. Two code paths that are supposed to agree and don't is a security bug, not a style issue.
+- **`helix-core` and the SDKs own crypto.** Adapters, middleware, and examples must not hand-roll canonicalization, base58/base64url encoding, Ed25519 signing, or verification semantics. Two code paths that are supposed to agree and don't is a security bug, not a style issue.
 - Changes to verification, delegation-chain walking, or revocation handling need tests that cover the **rejection** paths, not just the happy path.
 - **Security tests may never be skipped.** Tests in the security suites (`tests/security` in `helix-core`, `pnpm test:security` there and in `@helixid/sdk-js`) cannot be marked skip, todo, or `xit`.
 - **Every route needs an OpenAPI spec entry and a request schema.** The spec lives in `helix-core` at `src/core/openapi/openapi.yaml`, and no unvalidated input may reach a service layer.
@@ -65,7 +65,7 @@ The decision log is **append-only**. Add entries; never edit or delete existing 
 Two claims in this project have already been through a correctness pass and must not be reverted to their earlier, looser forms:
 
 - Verification is **not** "offline" unqualified. The claim is *no synchronous call to the issuer to authorize this specific request*. See [What "Offline Verification" Actually Means](../concepts/offline-verification.md).
-- There are **two** issuer roles, not one. The platform issues the agent's ceiling; the service provider issues the user's consent grant. See [The Two-Issuer Model](../concepts/two-issuer-model.md).
+- An agent's authority does **not** come from one issuer. Its credentials say what it may do at most; a grant says what it may do at one service, and for whom. See [Who Issues What](../concepts/two-issuer-model.md).
 
 Any copy that says "offline" without the qualifier, or that describes a single issuer, should be corrected on sight.
 :::

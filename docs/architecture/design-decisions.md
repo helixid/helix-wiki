@@ -30,16 +30,16 @@ These are the only libraries permitted for cryptographic operations in the JS/TS
 
 **Why:** audited, maintained, no native dependencies, tree-shakeable.
 
-**Rejected:** Node's `node:crypto` built-ins — insufficient for Ed25519 VP signing in a browser-compatible SDK. `tweetnacl` — unmaintained.
+**Rejected:** Node's `node:crypto` built-ins — insufficient for Ed25519 signing in a browser-compatible SDK. `tweetnacl` — unmaintained.
 
 :::note[As it stands today]
-The rule still holds for signatures and hashing: the packages use the `@noble` family (`@noble/ed25519` and `@noble/hashes` in `@helixid/sdk-js`; those plus `@noble/curves` in `@helixid/core`). The one addition is server-side key custody in `@helixid/core`, which encrypts stored keys with AES-256-GCM from Node's built-in `crypto`. That code only ever runs on the server.
+The rule still holds for signatures and hashing: the packages use the `@noble` family (`@noble/ed25519` and `@noble/hashes` in `@helixid/sdk-js`; those plus `@noble/curves` in `@helixid/core`). The one addition is the key store in `@helixid/core`, which encrypts the keys HelixID holds with AES-256-GCM from Node's built-in `crypto`. That code only ever runs on the server.
 :::
 
 ### Agent wallet uses AES-256-GCM with PBKDF2
 
-:::note[Superseded — September 2026]
-Agent self-custody was retired in `@helixid/core` 2.0.0 (10 September 2026). Agents no longer hold a key or a wallet file, and `AgentWallet` is gone from the SDKs. See [Server-side key custody](#server-side-key-custody) below for what replaced it. The original record follows.
+:::note[Superseded]
+Agents do not use a wallet file. An agent's key is either held by HelixID or held by the agent itself and read through a signer. See [Key custody is a choice](#key-custody-is-a-choice) below. The original record follows.
 :::
 
 `AgentWallet` encrypts the private key at rest with AES-256-GCM, keyed via PBKDF2 (100,000 iterations, SHA-256, 32-byte output, 16-byte random salt), using Node's built-in `crypto`.
@@ -48,49 +48,48 @@ Agent self-custody was retired in `@helixid/core` 2.0.0 (10 September 2026). Age
 
 **Rejected:** argon2 — a stronger KDF, but requires a native addon, breaking the SDK's browser-compatibility goal. libsodium — an extra dependency for the same algorithm class.
 
-### Server-side key custody
+### Key custody is a choice
 
-Recorded September 2026 (`@helixid/core` 2.0.0); extended to services in October 2026 (3.0.0).
+`@helixid/core` 2.0.0 (September 2026) made the server hold every agent's key. `@helixid/core` 4.0.0 made custody a choice again, per agent and per service.
 
-The server generates each agent's Ed25519 key pair at onboarding and each service's at enrollment, and stores the private key encrypted with AES-256-GCM under a single master key, `HOSTED_KEY_ENCRYPTION_KEY`. Onboarding returns only `{ agentDid, vcId }`; no key material ever leaves the server. Signing a presentation, delegating, and issuing a consent grant are API calls.
+- **Helix-held key with Helix hosting.** The default for a new account. HelixID generates the key and stores it encrypted with AES-256-GCM. The agent signs through `POST /v1/agents/{did}/sign`, using `HelixCustodialSigner`.
+- **Own key.** The key is generated on the agent's host by `helix init`. HelixID only ever sees the public key. The agent signs locally with `EnvSigner`, and can host its DID document and card on its own domain.
 
-**What it changes:** there is no wallet file to provision, store, or protect on the agent side, and every signature an agent makes is a server operation that is gated by the server's authorization rule and written to the audit log. The changelog records the change as "server-side keygen, DB-held keys, no wallet file"; this page does not have a fuller recorded rationale to quote.
+**What it changes:** application code is the same in both. Only the line that builds the signer differs. A verifier treats both the same way.
 
-**Consequences:** the server is now a custodian, and the admin key can sign for any agent on a self-hosted instance — a deliberate narrowing compared with self-custody, where only the agent's own key could sign for it. The master key is a critical secret: if it is unset, the server uses a random one per process and stored keys do not survive a restart. See [Environment & Configuration](../self-hosting/configuration.md#key-custody).
+**Consequences:** for a Helix-held key, HelixID is a custodian, and the key that encrypts the key store is a critical secret. See [Environment & Configuration](../self-hosting/configuration.md#key-custody).
 
 **Replaces:** the agent wallet decision above.
 
 ### Delegation is agent-signed (Option A)
 
-:::note[Superseded in part — September 2026]
-The statement "there is no API delegation endpoint" stopped being true when custodial delegation landed (8 September 2026, released in `@helixid/core` 2.0.0). Delegation is now `POST /v1/agents/:did/delegate`. What survives: the delegated credential is still signed with the *delegating agent's* key, not the platform issuer's, and verifiers still enforce chain integrity, scope subsetting, and maximum depth from the chain embedded in the credential. What changed is where that key lives — in server custody — so the signature is made by an API call. The original record follows.
+:::note[Superseded in part]
+The statement "there is no API delegation endpoint" is no longer true. A grant is a chain of signed hops: `POST /v1/grants` issues the root hop and `POST /v1/grants/:id/hops` delegates further. What survives: a delegated hop is still signed with the *delegating agent's* key, and verifiers still enforce chain integrity and scope subsetting from the chain the request carries. An agent that holds its own key signs the hop itself. The original record follows.
 :::
 
 Agent A signs a child VC locally; verifiers enforce chain integrity, scope subsetting, and max depth from the chain itself. There is no API delegation endpoint.
 
 **Why:** requiring an issuer round trip to delegate would put the issuer on the hot path of every agent-to-agent hand-off — the coupling HelixID exists to remove. See [Delegation](../concepts/delegation.md).
 
-**As it stands today:** the delegatee must be an agent the same server onboarded and that still holds an active credential. Each delegated credential gets its own status-list entry, so one delegation can be revoked without touching the credential it came from. Delegation still involves no call to the *verifier* or to any third party at use time.
+**As it stands today:** each hop gets its own status-list entry. Revoking a hop (`DELETE /v1/grants/:id`) revokes every hop below it and leaves the hops above untouched. Delegation still involves no call to any third party at use time.
 
-### Two issuer roles, not one
+### Separate credentials for identity, scopes and grants
 
-The platform issues `HelixAgentCredential`; the service provider issues `DelegationGrantCredential` after user consent. Corrected in August 2026 from an earlier single-issuer description. See [The Two-Issuer Model](../concepts/two-issuer-model.md).
+An agent's authority does not come from one issuer. Since `@helixid/core` 4.0.0 an agent holds one `AgentIdentityCredential` and one `CapabilityAttestationCredential` per scope, and a grant is a separate chain of signed hops for one service. The identity credential is issued by the agent's account DID, the `controller` named in its DID document. See [Who Issues What](../concepts/two-issuer-model.md).
 
-**Updated October 2026 (`@helixid/core` 3.0.0):** the two roles remain, but a service is now a custodial identity too. A service is enrolled with `POST /v1/services`; its backend calls `POST /v1/service-delegation-grants` after the user consents, and the server signs the grant with the service's key, which it holds. The earlier prepare/finalize flow, which existed so a service could sign with a key it kept itself, was removed. A grant signed outside the server can still be registered with `POST /v1/vcs/register`. A grant must be issued by the service the presentation targets, and may only carry scopes the agent holds on its own credential.
+**Replaces:** the earlier pair of `HelixAgentCredential` and `DelegationGrantCredential`, and the service delegation-grant routes, which were removed in 4.0.0.
 
-### Presentations are not single-use
+### A proof per request, not a presentation
 
-Recorded November 2026, describing `@helixid/core` 3.0.0.
+Since `@helixid/core` 4.0.0 there are no Verifiable Presentations. An agent signs a proof for each request. The proof is bound to one request body and one service, carries a nonce, and lives 60 seconds at most. The verifier accepts each nonce once.
 
-Neither `POST /v1/vp/verify` nor the middleware tracks consumed `vpId`s. A presentation is bounded two ways instead: it expires five minutes after signing, and it names one target service. Replay protection inside that window belongs to the verifier.
-
-**Why this is stated as a decision:** earlier pages described the API as handling `vpId` replay tracking. It does not, and a verifier that assumes it does has a gap. Single-use enforcement in the API is planned.
+**Why:** a presentation was a short-lived bearer credential: it could be presented again until it expired. A per-request proof cannot be reused for a second call or a different body.
 
 ### The verification claim, stated precisely
 
 The property is "no synchronous call to the *issuer* asking it to vouch for this specific request." Verification does use the network. Corrected in August 2026 after a looser claim was found to be trivially falsifiable for `did:web`.
 
-**Updated November 2026:** with the current SDKs, `verifyVP()` is itself an HTTP call to a HelixID API (`POST /v1/vp/verify`) that the verifier chooses and trusts. The SDK has no local verification path. See [what verification does and does not depend on](../concepts/offline-verification.md).
+**As it stands today:** a service verifies each call in its own process. It reads the agent's DID document, Entity Card and status lists, and the HelixID API is not asked per call. `POST /v1/verify` exists for callers that want HelixID to run the same verifier. See [what verification does and does not depend on](../concepts/offline-verification.md).
 
 ## Platform and tooling
 
@@ -140,7 +139,7 @@ Both halves are no longer true in `@helixid/core` 3.0.0. Postgres is a shipped s
 
 SQLite is the current default storage path, with in-memory L1 caching. Postgres storage and a Redis-backed L2 cache are **parked for future releases** and are not required for current runs.
 
-Note that the decision log contains an earlier entry favouring a server-grade database on concurrency grounds — concurrent write safety matters for `vpId` consumption and enrollment-token burning, which are security operations needing ACID guarantees. That reasoning still stands for high-concurrency multi-request deployments; SQLite is the default because it makes self-hosting a single process with no external infrastructure. Size your storage choice to your write concurrency. See the [Roadmap](../roadmap.md).
+Note that the decision log contains an earlier entry favouring a server-grade database on concurrency grounds — concurrent write safety matters for enrollment-token burning, which is a security operation needing ACID guarantees. That reasoning still stands for high-concurrency multi-request deployments; SQLite is the default because it makes self-hosting a single process with no external infrastructure. Size your storage choice to your write concurrency. See the [Roadmap](../roadmap.md).
 
 ### Postgres as the default adapter, behind storage drivers
 
@@ -153,10 +152,6 @@ Drafted September 2026 in [`decision-storage-driver-pattern.md`](https://github.
 **Consequences:** SQLite remains fully supported and is still the simplest way to self-host — one process, no external infrastructure — but you must now ask for it with `HELIX_STORAGE_ADAPTER=sqlite`. Enrollment-token burning is the write that most needs real transactional guarantees; size your storage choice to your write concurrency.
 
 **Caching:** in-process L1 is the default. `HELIX_CACHE_ADAPTER=redis` adds a shared L2 for DID records and the hosted status list. See [Performance & Caching](./performance-and-caching.md).
-
-:::note[Server repo]
-The open-source [`helixid`](https://github.com/helixid/helixid) server still pins `@helixid/core` `^2.0.1` on `main`, and its `.env.example` still describes SQLite-only storage and memory-only caching. See [Environment & Configuration](../self-hosting/configuration.md#differences-from-the-server-repos-envexample).
-:::
 
 ## Related analyses
 

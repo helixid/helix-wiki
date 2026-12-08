@@ -18,15 +18,15 @@ Packages are versioned independently. Security patches are provided for the late
 
 | Package | Current release |
 | --- | --- |
-| `@helixid/core` (npm) | 3.0.0 |
-| `@helixid/sdk-js` (npm) | 0.6.0 |
-| `@helixid/mcp-middleware` (npm) | 0.4.0 |
-| `@helixid/mcp-server` (npm) | 0.2.2 |
-| `@helixid/langchain` (npm) | 0.4.0 |
+| `@helixid/core` (npm) | 4.1.0 |
+| `@helixid/sdk-js` (npm) | 1.0.1 |
+| `@helixid/mcp-middleware` (npm) | 1.0.0 |
+| `@helixid/mcp-server` (npm) | 0.2.3 |
+| `@helixid/langchain` (npm) | 1.0.0 |
 | `@helixid/widget` (npm) | 0.3.1 |
-| `@helixid/cli` (npm) | 0.3.1 |
-| `@helixid/did-hedera` (npm) | 0.2.1 |
-| `helixid-sdk-py` (PyPI) | 2.1.0 |
+| `@helixid/cli` (npm) | 0.4.1 |
+| `@helixid/did-hedera` (npm) | 0.2.2 |
+| `helixid-sdk-py` (PyPI) | 3.1.0 |
 
 *Versions as of November 2026. The registries are authoritative.*
 
@@ -34,29 +34,29 @@ Packages are versioned independently. Security patches are provided for the late
 
 - [x] Architecture decisions — DLT-agnostic core, VCs vs. simple signing, latency analysis
 - [x] `@helixid/core` — the API layer: issuance, verification, revocation, key custody, audit
-- [x] `@helixid/sdk-js` — API client, verification helpers, scope checks, session tokens
+- [x] `@helixid/sdk-js` — signers, the request proof, the verifier, the API client
 - [x] `@helixid/langchain` — LangChain / LangGraph tool wrapper
 - [x] `@helixid/cli` — operator CLI
-- [x] `@helixid/widget` — consent scope resolution and a headless consent controller
 - [x] `did:key` local mode
 - [x] `did:web` mode (default), with per-agent and per-service DID documents
 - [x] W3C Bitstring Status List revocation
-- [x] Session token bridge — VC → ephemeral JWT
 - [x] Operator Console — agents, onboarding, audit trail
-- [x] Two-issuer consent model — platform ceiling + service-issued grant
-- [x] Agent-to-agent sub-delegation with chain verification
-- [x] **Server-side key custody** — agents and services hold no keys; onboarding is one call (September 2026)
+- [x] Agent credentials — one identity credential and one attestation per scope, published on the agent's Entity Card
+- [x] Grants — a chain of signed hops per service, with agent-to-agent delegation and chain verification
+- [x] User consent — a tool that needs it answers `needs_authorization` with a consent link
+- [x] **Key custody as a choice** — a Helix-held key with Helix hosting (the default for a new account), or the agent's own key
+- [x] **Per-request proofs** — every call is signed by the agent and verified in the service's own process
 
 ### `did:hedera` anchored mode
 
 - [x] `@helixid/did-hedera` resolver — read DID documents from a public mirror node
-- [ ] <span className="helix-badge helix-badge--progress">In progress</span> Issuer-side `DID_METHOD=hedera` — agent onboarding anchors on Hedera in `@helixid/core` 3.0.0; service enrollment and direct DID creation do not yet. See [`@helixid/did-hedera`](./sdk/did-hedera.md).
+- [ ] <span className="helix-badge helix-badge--progress">In progress</span> Issuer-side `DID_METHOD=hedera` — agent onboarding anchors on Hedera; service enrollment and direct DID creation do not yet. See [`@helixid/did-hedera`](./sdk/did-hedera.md).
 
 ### Policy engine
 
 - [ ] <span className="helix-badge helix-badge--parked">Parked</span> OPA integration and a base Rego policy library
 
-Parked because the core trust path is already enforced in code — VP signature, VC signature, expiry, revocation, target-service binding, and delegation and consent constraints. OPA is a business-policy layer, not a crypto/trust layer, so it can wait for clearer service-owner policy requirements rather than bringing sidecar operations, policy authoring, and failure-mode design forward before they are needed. Constraints already agreed for when it lands are in [Authorization & Scopes](./concepts/authorization-and-scopes.md#policy-engines).
+Parked because the core trust path is already enforced in code — the request proof, credential signatures, expiry, revocation, service binding, and delegation constraints. OPA is a business-policy layer, not a crypto/trust layer, so it can wait for clearer service-owner policy requirements rather than bringing sidecar operations, policy authoring, and failure-mode design forward before they are needed. Constraints already agreed for when it lands are in [Authorization & Scopes](./concepts/authorization-and-scopes.md#policy-engines).
 
 ### JSON-LD context hosting
 
@@ -72,11 +72,10 @@ Issued VCs reference a HelixID-specific context that is not yet hosted. Verifica
 - [x] **Packages republished after the split** — `@helixid/mcp` became `@helixid/mcp-middleware` and `@helixid/mcp-server`; `@helixid/widget` and `@helixid/core` are on npm.
 - [x] **Python SDK** — [`helixid-sdk-py`](./sdk/sdk-py.md) on PyPI, mirroring the JS/TS surface. Shared golden-vector fixtures keep the two SDKs' behaviour identical.
 - [x] **CrewAI integration** — [`helix_crewai`](./integrations/crewai.md), shipped inside `helixid-sdk-py`.
-- [x] **Custodial services and server-issued consent grants** — a service is enrolled like an agent, and issuing a grant is one API call (`@helixid/core` 3.0.0).
-- [x] **MCP middleware, phase 1** — HelixID presentations and OAuth 2.1 bearer tokens on one server, per-tool scopes, RFC 9728 protected-resource metadata, audit of every decision (`@helixid/mcp-middleware` 0.4.0). See [MCP](./integrations/mcp.md).
+- [x] **The MCP gate** — HelixID agents and OAuth 2.1 bearer tokens on one server, per-tool scopes, RFC 9728 protected-resource metadata, audit of every decision, sent by the gate itself. See [MCP](./integrations/mcp.md).
+- [x] **Single-use request proofs** — a proof is bound to one request and one service, and its nonce is accepted once.
+- [x] **The agent registry** — one HelixID agent registry. "Make discoverable" is on by default and gates no access.
 - [x] **Postgres storage and Redis second-level cache** in `@helixid/core`, alongside SQLite and the in-process cache.
-- [ ] <span className="helix-badge helix-badge--progress">In progress</span> **Move the open-source server and its examples to `@helixid/core` 3.x** — `helixid/helixid` and the demos still pin the 2.x line and older SDK releases. See [Examples](./examples/overview.md).
-- [ ] <span className="helix-badge helix-badge--planned">Planned</span> **MCP middleware, phase 2** — single-use presentations (replay rejection on the server or in the middleware). Today a presentation can be re-presented until it expires; see [the limitation](./integrations/mcp.md#known-limitation-presentation-replay-pending).
 - [ ] <span className="helix-badge helix-badge--planned">Planned</span> `@helixid/n8n` — n8n node
 - [ ] <span className="helix-badge helix-badge--planned">Planned</span> Trust registry v1 — shared issuer vetting, so accepting a new organization's credentials is an O(1) lookup rather than a per-org allowlist entry
 
