@@ -84,7 +84,7 @@ Each of these maps to concrete surfaces in the [SDK](../sdk/sdk-js.md), [HTTP AP
 | Step | Surfaces |
 | --- | --- |
 | Create an agent | The console, or `POST /v1/agents` |
-| Enroll an agent that holds its own key | `helix init`, `helix activate` |
+| Enroll an agent that holds its own key | `helix init` |
 | Sign a request | `kyaos.withRequestProof()` / `kyaos.with_request_proof()`, with `HelixCustodialSigner` (`POST /v1/agents/{did}/sign`) or `EnvSigner` |
 | Verify | `helixMcpGate()` / `HelixMcpGate`; `POST /v1/verify` for callers that want HelixID to run the verifier |
 | Enforce scope | The gate's `toolScopes`; `filterToolsByScope()` on the agent side |

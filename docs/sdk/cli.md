@@ -8,7 +8,7 @@ description: The helix CLI — onboarding an agent that holds its own key, and o
 
 # `@helixid/cli`
 
-Command-line interface for HelixID. It onboards an agent that holds its own key (`helix init`, `helix activate`), and runs **operator** workflows: creating an issuer identity, publishing its status list, and issuing and revoking credentials from files.
+Command-line interface for HelixID. It onboards an agent that holds its own key (`helix init`), and runs **operator** workflows: creating an issuer identity, publishing its status list, and issuing and revoking credentials from files.
 
 ```bash
 npm install -g @helixid/cli
@@ -16,14 +16,13 @@ npm install -g @helixid/cli
 
 Binary: `helix`. This page describes `@helixid/cli` 0.5.1. (`helix --version` still prints `0.1.0`: the number is hard-coded.)
 
-The Python SDK installs a `helix` command too, with `init`, `activate` and `custody take` only: see [Python SDK](./sdk-py.md#the-helix-command).
+The Python SDK installs a `helix` command too, with `init` and `custody take` only: see [Python SDK](./sdk-py.md#the-helix-command).
 
 ## Commands
 
 | Command | Purpose | Required options | Optional options |
 | --- | --- | --- | --- |
 | `helix init` | Onboard an agent that holds its own key. Generates the key on this host, registers only its public half, and writes `did.json`, `card.json`, `signing-key.env` and `helix-agent.json`. | `--token <token>`, `--out <dir>` | `--api-url <url>`, `--did <did>` (own hosting: the `did:web` you expect), `--kid <fragment>` (default `key-1`), `--no-activate` (own hosting: do not check or activate yet), `--env-var <name>` (default `HELIX_SIGNING_KEY`) |
-| `helix activate` | Own hosting: check that the published documents resolve from your domain, then activate the agent. | `--token <token>`, `--out <dir>` | `--api-url <url>` |
 | `helix custody take` | Move an agent, service or owner from a Helix-held key to its own key. This is a key rotation: the new key is generated on this host. | `--did <did>`, `--out <dir>` | `--api-url <url>`, `--api-key <key>` (default `$HELIX_API_KEY`), `--admin-key <key>` (default `$HELIX_ADMIN_API_KEY`), `--subject <agent\|service\|owner>` (default `agent`), `--overlap <seconds>` (how long both keys stay in the DID document) |
 | `helix did create` | Create an issuer DID and its encrypted wallet file. For `--method web`, also creates the issuer's initial status list by default. | `--method <web\|hedera>`, `--wallet <path>` | `--domain <domain>` (required for `web`), `--network <testnet\|previewnet\|mainnet>` (default `testnet`), `--no-status-list`, `--status-list-length <bits>`, `--status-list-output <path>`, `--status-list-base-url <url>` |
 | `helix issuer init` | Check that an issuer wallet loads, and print its DID, public key and verification method. | `--wallet <path>` | None |
@@ -45,10 +44,10 @@ The Python SDK installs a `helix` command too, with `init`, `activate` and `cust
 | --- | --- | --- |
 | `HELIX_WALLET_PASSPHRASE` | Every command that reads or writes a wallet: `did create`, `issuer init`, `status-list create`, `vc issue`, `revoke`, `wallet inspect` | Wallet encryption passphrase. There is no command-line flag for it, so it never lands in shell history. |
 | `HEDERA_OPERATOR_ID`, `HEDERA_OPERATOR_KEY` | `helix did create --method hedera` | The Hedera account that pays for anchoring the DID. This method also needs [`@helixid/did-hedera`](./did-hedera.md) installed. |
-| `HELIX_API_URL`, then `API_BASE_URL` | `helix init`, `helix activate`, `helix custody take`, `helix agent onboard` | Default for `--api-url`: `HELIX_API_URL`, else `API_BASE_URL`, else `http://localhost:3000`. Not `https://api.helixid.dev`: against the hosted service, pass `--api-url https://api.helixid.dev` or set `HELIX_API_URL`. |
+| `HELIX_API_URL`, then `API_BASE_URL` | `helix init`, `helix custody take`, `helix agent onboard` | Default for `--api-url`: `HELIX_API_URL`, else `API_BASE_URL`, else `http://localhost:3000`. Not `https://api.helixid.dev`: against the hosted service, pass `--api-url https://api.helixid.dev` or set `HELIX_API_URL`. |
 | `HELIX_API_KEY` | `helix custody take` | Default for `--api-key`: this agent's API key (hosted). Only an agent's own key may change its custody; a service or owner key is refused. |
 | `HELIX_ADMIN_API_KEY` | `helix custody take` | Default for `--admin-key`: a self-hosted server's admin key. |
-| `HELIX_OUTBOUND_DEVELOPMENT` | `helix init`, `helix activate` (own hosting) | `1` lets the resolution check reach a loopback host, for a local test. Never in production. |
+| `HELIX_OUTBOUND_DEVELOPMENT` | `helix init` (own hosting) | `1` lets the resolution check reach a loopback host, for a local test. Never in production. |
 
 ## Onboarding an agent that holds its own key
 
@@ -77,13 +76,17 @@ const signer = await EnvSigner.fromEnv() // reads HELIX_AGENT_DID and HELIX_SIGN
 
 ### Hosting the documents on your own domain
 
-To host the DID document and card yourself, publish `did.json` and `card.json` where the output of `helix init` says, then run:
+To host the DID document and card yourself, publish `did.json` and `card.json` where the output of `helix init` says. There is nothing more to run: HelixID activates the agent once both resolve from your domain. It checks that:
 
-```bash
-helix activate --token <enrollment-token> --out ./agent
-```
+- `did.json` is the DID document of this DID and lists the key you registered;
+- `card.json`, found from the DID document, is a valid Entity Card for the same DID and key.
 
-HelixID reads the two documents from your domain and activates the agent only if they list the key you registered.
+The check runs:
+
+- in `helix init`, right after enrolling, unless you pass `--no-activate`. If the documents are already live, the agent is active when the command ends;
+- in the background: first after 2 minutes, then twice as long each time, at most an hour apart, stopping after 3 days;
+- when you click **Check now** on the agent in the console. The console also checks when the agent's card comes into view or the tab regains focus. This still works after the background checks stop;
+- when you call [`POST /v1/agents/:did/activate`](./http-api.md), or `activateAgent()` in [sdk-js](./sdk-js.md#own-key-onboarding) or `activate_agent()` in [sdk-py](./sdk-py.md#the-helix-command), which call that route.
 
 ## Typical issuer setup
 

@@ -22,7 +22,7 @@ Framework adapters and operator tooling are separate packages:
 ```bash
 npm install @helixid/mcp-middleware  # protect an MCP server's tools
 npm install @helixid/langchain       # LangChain / LangGraph tool wrapper
-npm install -g @helixid/cli          # the `helix` CLI: init, activate, custody take, operator workflows
+npm install -g @helixid/cli          # the `helix` CLI: init, custody take, operator workflows
 npm install -g @helixid/mcp-server   # operator tools over MCP (`helix-mcp-server`)
 npm install @helixid/did-hedera      # optional Hedera DID support
 ```
@@ -54,7 +54,7 @@ pip install "helixid-sdk-py[all]"             # everything above
 
 The core package needs Python 3.9 or later. The `mcp-middleware`, `langchain` and `crewai` extras need 3.10 or later.
 
-The package also installs a `helix` command with the custody subcommands: `helix init`, `helix activate` and `helix custody take`. They work like the same commands in `@helixid/cli`. The operator workflows (DIDs, wallets, status lists, VCs) are only in the JavaScript CLI. The full reference is [Python SDK](../sdk/sdk-py.md).
+The package also installs a `helix` command with the custody subcommands: `helix init` and `helix custody take`. They work like the same commands in `@helixid/cli`. The operator workflows (DIDs, wallets, status lists, VCs) are only in the JavaScript CLI. The full reference is [Python SDK](../sdk/sdk-py.md).
 
 The SDK lives in [`helix-sdk-py`](https://github.com/helixid/helix-sdk-py). To build from source:
 
@@ -67,25 +67,34 @@ pip install -e ".[dev,all]"
 
 ## Choosing key custody
 
-Every agent has a passport (its DID) and an Ed25519 key. You choose where the private key lives. Application code is the same in both cases: only the line that builds the signer differs.
+Every agent has a passport (its DID) and an Ed25519 key. You make two separate choices: where the private key lives (key custody), and who serves the DID document and Entity Card (DID hosting). Any combination is allowed. Application code is the same in every case: only the line that builds the signer differs.
+
+Key custody:
 
 | | Helix-held key | Own key |
 | --- | --- | --- |
-| Where | Hosted service only. The default there. | Hosted service and self-hosted server |
+| Where | Hosted service only | Hosted service and self-hosted server |
 | Who holds the private key | HelixID | The agent |
 | How the agent signs | It asks HelixID: `POST /v1/agents/{did}/sign`, with the agent's API key | Locally, in its own process |
 | Signer in the SDK | `HelixCustodialSigner` | `EnvSigner` |
-| DID document and Entity Card | Served by HelixID | Served by HelixID, or by you on your own domain |
 | Conformance | Labelled `custody: helix` and left out of conformance claims. Its proofs still verify. | The conformant choice |
 | Set-up | Create the agent and its API key. Nothing to install on the agent's host. | Run `helix init` on the agent's host |
 
-On the hosted service, a new agent starts on a **Helix-held key with Helix hosting**. An account can change its default in the console's settings, and each agent can choose differently when it is created.
+DID hosting:
 
-A self-hosted (open-source) server holds no agent or service keys. It offers only the own-key choice, with the DID document and card served by the server or by you. It refuses `keyCustody: 'helix'` and every `/sign` call with `400 CUSTODY_HELIX_UNAVAILABLE`.
+| | Helix hosting | Your own domain |
+| --- | --- | --- |
+| DID | A `did:web` under the HelixID domain | A `did:web` on your domain |
+| DID document and Entity Card | Served by HelixID | Published by you. With an own key, `helix init` writes them; with a Helix-held key, HelixID returns them when it creates the agent. |
+| Activation | Active at once | Active once both documents resolve from your domain. HelixID checks by itself; see [below](#own-key). |
+
+The account defaults are `defaultKeyCustody` and `defaultDidHosting`. With no account setting, a new agent starts on a **Helix-held key with Helix hosting**. An account can change its defaults in the console's settings, and each agent can choose differently when it is created.
+
+A self-hosted (open-source) server holds no agent or service keys. Its default is the agent's own key on Helix hosting, with the DID document and card served by the server or by you. It refuses `keyCustody: 'helix'` and every `/sign` call with `400 CUSTODY_HELIX_UNAVAILABLE`.
 
 ### Helix-held key (hosted default)
 
-Create the agent in the console at [app.helixid.dev](https://app.helixid.dev) or through the API. HelixID generates the key, keeps it, and serves the agent's DID document and Entity Card (`card.json`). Then open the **API keys** page and create a key for that agent. Each key belongs to one agent or one service, and an agent's key can only sign for that agent. The console refuses this until your email is verified.
+Create the agent in the console at [app.helixid.dev](https://app.helixid.dev) or through the API. HelixID generates the key and keeps it. With Helix hosting it also serves the agent's DID document and Entity Card (`card.json`); with your own domain, you publish them there and HelixID activates the agent once they resolve. Then open the **API keys** page and create a key for that agent. Each key belongs to one agent or one service, and an agent's key can only sign for that agent. The console refuses this until your email is verified.
 
 The agent signs through `HelixCustodialSigner`, which calls `POST /v1/agents/{did}/sign`. With no options it reads `HELIX_AGENT_DID` and `HELIX_API_KEY`, and signs at `https://api.helixid.dev` (or at `HELIX_API_URL` when that is set):
 
@@ -160,13 +169,14 @@ signer = EnvSigner.from_env()
 </TabItem>
 </Tabs>
 
-With Helix hosting the agent is active as soon as `helix init` finishes. To host the DID document and card on your own domain instead, publish `did.json` and `card.json` there, then run:
+With Helix hosting the agent is active as soon as `helix init` finishes. To host the DID document and card on your own domain instead, publish `did.json` and `card.json` there. There is nothing more to run. HelixID reads the two documents from your domain and activates the agent only when `did.json` is the document of that DID and lists the key you registered, and `card.json` is a valid Entity Card for the same DID and key. It checks:
 
-```bash
-helix activate --token <enrollment-token> --out ./agent --api-url https://api.helixid.dev
-```
+- in `helix init`, right after enrolling, unless you pass `--no-activate`;
+- in the background: first after 2 minutes, then twice as long each time, at most an hour apart, stopping after 3 days;
+- when you click **Check now** on the agent in the console, which still works after the background checks stop;
+- when you call `POST /v1/agents/:did/activate`, or `activateAgent()` (TypeScript) or `activate_agent()` (Python).
 
-HelixID reads the two documents from your domain and activates the agent only when they list the key you registered.
+See [Hosting the documents on your own domain](../sdk/cli.md#hosting-the-documents-on-your-own-domain).
 
 ## DIDs
 
