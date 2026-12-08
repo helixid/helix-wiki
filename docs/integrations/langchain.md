@@ -145,7 +145,7 @@ Three things follow from this design:
 
 - **One proof per request.** Each proof is bound to that request's body and to the service, carries a nonce, and lives 60 seconds at most.
 - **Identity stays out of the tool input.** The signer is passed to the tool out of band, so nothing about it appears in the arguments the model writes or reads. Outside a wrapped call, `signCurrentRequest()` rejects (`sign_current_request()` raises `RuntimeError`), so an unwrapped tool cannot send an unsigned request by mistake.
-- **A grant is optional.** Without `chain`, the agent acts on its own capability attestations. A tool that needs the user's consent answers `needs_authorization` with a link to the service's consent page; once the user approves, the agent carries the grant as `chain`. See [Agents that are not yet authorized](./mcp.md#agents-that-are-not-yet-authorized).
+- **A service visa is optional.** Without `chain`, the agent acts on its own base visas (capability attestations, `CapabilityAttestationCredential`). A tool that needs the user's consent answers `needs_authorization` with a link to the service's consent page; once the user approves, the agent carries the service visa (the user's grant, a `DelegationCredential`) as `chain`. See [Agents that are not yet authorized](./mcp.md#agents-that-are-not-yet-authorized).
 
 The Python package also exports `HelixIDCallbackHandler(agent_did, audience)`. It signs nothing and is kept for logging only: a callback cannot hand a proof to the tool.
 
@@ -179,13 +179,13 @@ A tool is kept if it names no required scope, or if that scope or its name is am
 `client` is a [`HelixClient`](../sdk/sdk-js.md#helixclient) ([Python](../sdk/sdk-py.md#helixclient)) that may list the agent's credentials: on a self-hosted server, one built with the admin key. A hosted API key cannot (`403 API_KEY_NOT_ALLOWED`). The filter makes one call, `GET /v1/vcs?subjectDid=<agent>&status=active`, and takes the scopes of the first active credential it returns. With no active credential it throws `No active credential for this agent. Run onboarding first.`
 
 :::caution
-The filter reads only the first active credential. An agent with several capability attestations (one per scope) may have tools hidden that the service would allow. Check what it keeps for your agent.
+The filter reads only the first active credential. An agent with several base visas (one per scope) may have tools hidden that the service would allow. Check what it keeps for your agent.
 :::
 
 This is worth doing even though the service enforces scopes anyway. Filtering removes tools from the model's choices entirely, so it never proposes a call that is going to be refused — which saves a round trip and keeps the model from reasoning its way around a wall it cannot see.
 
 :::note[Filtering is convenience; verification is enforcement]
-The filter runs in the agent's process. It does not take grants into account, and it is not a security boundary. The service still verifies each request and enforces scopes on its own side — see [Authorization & Scopes](../concepts/authorization-and-scopes.md).
+The filter runs in the agent's process. It does not take service visas into account, and it is not a security boundary. The service still verifies each request and enforces scopes on its own side — see [Authorization & Scopes](../concepts/authorization-and-scopes.md).
 :::
 
 ## Marking a tool's required scope

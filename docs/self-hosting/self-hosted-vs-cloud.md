@@ -17,10 +17,10 @@ HelixID runs in two forms, both built on [`@helixid/core`](../sdk/core.md):
 
 - **DID methods**: `did:web` (default), `did:key` (local), and `did:hedera` (optional, via [`@helixid/did-hedera`](../sdk/did-hedera.md))
 - **Agents that hold their own key.** `helix init` generates the key on the agent's host and registers only the public key. The server serves the agent's DID document and Entity Card, or you publish them on your own domain. The server holds no agent keys: a request for a Helix-held key is refused.
-- **Capability attestations**: one per scope, each carrying the agent's delegation depth limit (0–5), listed on the agent's Entity Card. An agent has no identity credential: it is its DID, its attestations, and the grants given to it.
+- **Base visas** (capability attestations, `CapabilityAttestationCredential`): one per scope, each carrying the agent's delegation depth limit (0–5), listed on the agent's Entity Card. An agent has no identity credential: it is its passport (its DID), its base visas, and the service visas (grants, `DelegationCredential`) given to it.
 - **Per-request proofs**, verified in the service's own process, including delegation chains
-- **User consent.** A tool that needs consent answers `needs_authorization` with a link. The service signs its user in and sends them to the server's consent page, where they pick how long to allow and can untick scopes. The grant is signed with the user's own key and is never renewed.
-- **Hand-offs.** An agent passes part of its authority to another agent by signing a delegation link itself; the server keeps a copy. Each link is revocable with everything below it.
+- **User consent.** A tool that needs consent answers `needs_authorization` with a link. The service signs its user in and sends them to the server's consent page, where they pick how long to allow and can untick scopes. The service visa is signed with the user's own key and is never renewed.
+- **Hand-offs.** An agent passes part of its authority to another agent by signing a service visa itself; the server keeps a copy. Each service visa is revocable with everything below it.
 - **Revocation**, with Bitstring Status Lists and revocation signals (server-sent events and webhooks)
 - **The MCP gate**: HelixID agents and standard OAuth bearer tokens on the same server, per-tool scopes, audit
 - **LangChain/LangGraph and CrewAI** adapters, in TypeScript and Python
@@ -44,8 +44,8 @@ You are responsible for:
 
 | Concern | Why it's yours |
 | --- | --- |
-| **The issuer signing key** | It signs the capability attestations of every agent you onboard. It is the trust anchor for your domain. Use a KMS, an HSM, or at minimum encrypted-at-rest storage with IAM-scoped access. |
-| **The key-encryption keys** (`HELIX_KEY_STORE_KEK`, `HOSTED_KEY_ENCRYPTION_KEY`) | The users' consent keys, which sign each grant, are encrypted under the first; keys from the older enrollment-token onboarding under the second. Lose one and those keys are unreadable; leak it with the database and they can be used. Agents that hold their own key are not affected. |
+| **The issuer signing key** | It signs the base visas of every agent you onboard. It is the trust anchor for your domain. Use a KMS, an HSM, or at minimum encrypted-at-rest storage with IAM-scoped access. |
+| **The key-encryption keys** (`HELIX_KEY_STORE_KEK`, `HOSTED_KEY_ENCRYPTION_KEY`) | The users' consent keys, which sign each service visa, are encrypted under the first; keys from the older enrollment-token onboarding under the second. Lose one and those keys are unreadable; leak it with the database and they can be used. Agents that hold their own key are not affected. |
 | **The admin key** | It authorizes creating agents and services, giving them scopes, revoking, and reading the audit log. Keep it in your backends, never in an agent. |
 | **Network exposure** | Some routes check no key, among them `POST /v1/enrollment-tokens`, which anyone can use to mint an enrollment token. Put the API behind your own gateway and expose only what callers need. |
 | **Serving `/.well-known/did.json`** | With `did:web`, your domain *is* the trust root. Its TLS and DNS are part of your security model. |
@@ -61,8 +61,8 @@ The hosted service at `api.helixid.dev` runs the same core and adds:
 - **Helix-held keys, by default.** A new agent or service gets a key Helix generates and keeps, with its DID document and card served by Helix; the agent signs by asking Helix. An own key, generated with `helix init`, is still an option, and it is the conformant choice: an agent with a Helix-held key is labelled `custody: helix` and kept out of every conformance claim. Verifiers accept its proofs either way. Each account sets its own default.
 - **Accounts.** Sign-up with email and password or Google, and email verification: nothing works until the email is verified.
 - **API keys per agent or per service.** Each key belongs to one agent or one service and acts only for it. There is no admin key and no account-wide key.
-- **The hosted console** at [app.helixid.dev](https://app.helixid.dev): Get started, Agents, Registry, Services, Connections, Audit, and API keys. It shows an agent's DID as its **Passport**, each capability attestation as a **Base visa**, and each grant as a **Service visa**. Accounts with the **operator** role also see an Operator page, where they manage connectors and account roles.
-- **Connections.** HelixID brokers an agent's access to a user's account at another service, such as a GitHub repository, and checks the agent's capability attestations on every exchange. Revoking an agent also ends all its connections at once. See [Connections](../concepts/connections.md).
+- **The hosted console** at [app.helixid.dev](https://app.helixid.dev): Get started, Agents, Registry, Services, Connections, Audit, and API keys. Accounts with the **operator** role also see an Operator page, where they manage connectors and account roles.
+- **Connections.** HelixID brokers an agent's access to a user's account at another service, such as a GitHub repository, and checks the agent's base visas on every exchange. Revoking an agent also ends all its connections at once. See [Connections](../concepts/connections.md).
 - **The Helix agent registry.** "Make discoverable" is on by default when an agent is created, and Helix registers the agent itself when it holds the key. Being listed gates no access. There is no split between public and private agents, and there is no service registry.
 
 Nothing in the self-hosted stack depends on the hosted service, and the open-source path is not a limited edition of a paid product. Agents onboarded on a self-hosted server and agents onboarded on the hosted service verify the same way.
@@ -81,7 +81,7 @@ HelixID removes the need for *bilateral federation agreements* (metadata exchang
 
 Today, deployments use the first two. Each verifier decides which issuer DIDs it trusts.
 
-By default the verifier accepts attestations from any issuer (`trustedIssuers: '*'`): it proves a credential was signed by the issuer it names. A service narrows that with the verifier's `trustedIssuers` setting, a list of the issuer DIDs it accepts.
+By default the verifier accepts base visas from any issuer (`trustedIssuers: '*'`): it proves a credential was signed by the issuer it names. A service narrows that with the verifier's `trustedIssuers` setting, a list of the issuer DIDs it accepts.
 
 The Helix agent registry is not a trust registry: it helps people find agents and decides nothing about trust. A shared registry that vets issuers does not exist yet. See the [roadmap](../roadmap.md).
 

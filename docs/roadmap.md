@@ -40,10 +40,10 @@ Packages are versioned independently. Security patches are provided for the late
 - [x] `did:web` mode (default), with per-agent and per-service DID documents
 - [x] W3C Bitstring Status List revocation
 - [x] Operator Console — agents, onboarding, audit trail
-- [x] Agent credentials — no identity credential: an agent is its DID, one capability attestation per scope signed by its account (each carrying its `maxDelegationDepth`, 0–5), and the grants given to it. Its capabilities are listed on its Entity Card.
-- [x] Grants — a chain of signed links per service, with agent-to-agent delegation and chain verification. Helix never signs the first link: a chain starts at user consent, or with a hand-off the agent signs itself (`kyaos.handOff()`).
-- [x] User consent — a tool that needs it answers `needs_authorization`; the service signs its user in and sends them to Helix's consent page, where the user picks a duration and can untick scopes. One grant per consent, signed with the user's key, never renewed. Scopes the agent holds no capability attestation for are refused.
-- [x] Revoking an agent — its capability attestations, every link it issued, and its DID, in one call
+- [x] Agent credentials — no identity credential: an agent is its passport (its DID), one base visa (a capability attestation, `CapabilityAttestationCredential`) per scope signed by its account (each carrying its `maxDelegationDepth`, 0–5), and the service visas (grants, `DelegationCredential`) given to it. Its capabilities are listed on its Entity Card.
+- [x] Service visas — a chain of signed service visas per service, with agent-to-agent delegation and chain verification. Helix never signs the first service visa: a chain starts at user consent, or with a hand-off the agent signs itself (`kyaos.handOff()`).
+- [x] User consent — a tool that needs it answers `needs_authorization`; the service signs its user in and sends them to Helix's consent page, where the user picks a duration and can untick scopes. One service visa per consent, signed with the user's key, never renewed. Scopes the agent holds no base visa for are refused.
+- [x] Revoking an agent — its base visas, every service visa it issued, and its DID, in one call
 - [x] **Key custody as a choice** — a Helix-held key with Helix hosting (the default on the hosted service), or the agent's own key (the conformant choice, and the only one on the open-source server)
 - [x] **Per-request proofs** — every call carries a KYA-OS request proof in its MCP `_meta`, signed by the agent and verified in the service's own process. Verifiable Presentations are removed.
 

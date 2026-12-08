@@ -12,7 +12,9 @@ A **Decentralized Identifier (DID)** is an identifier that resolves to a documen
 
 For HelixID the important property is this: a verifier that has never met an agent can obtain that agent's public key and check its signature, without a shared secret and without a bilateral integration.
 
-Every agent DID is bound to an Ed25519 keypair. The DID says who the agent is, and its DID document names the account that stands behind it.
+An agent's DID is its **passport**: the public identifier that names the agent and holds the key it signs with. Only agents have passports; an account's or a service's DID is just a DID.
+
+Every agent DID is bound to an Ed25519 keypair. The passport says who the agent is, and its DID document names the account that stands behind it.
 
 ## `did:web`
 
@@ -43,11 +45,11 @@ A verifier that meets one of these agents for the first time learns from the DID
 
 ### The controller
 
-An agent's DID document names a top-level `controller`: the DID of the account that stands behind the agent. That DID signs the agent's [capability attestations](./verifiable-credentials.md#who-signs-the-attestations), one per scope, and keeps their revocation entries on its own status list.
+An agent's DID document names a top-level `controller`: the DID of the account that stands behind the agent. That DID signs the agent's [base visas](./verifiable-credentials.md#who-signs-the-base-visas) (capability attestations, `CapabilityAttestationCredential`), one per scope, and keeps their revocation entries on its own status list.
 
-On the hosted service the controller is the account's own DID, so HelixID's issuer key signs none of an account's attestations. The open-source server has no accounts: there the controller of every agent is the server's issuer DID from the environment, `HELIX_ISSUER_DID`, with its key in `HELIX_SIGNING_KEY`.
+On the hosted service the controller is the account's own DID, so HelixID's issuer key signs none of an account's base visas. The open-source server has no accounts: there the controller of every agent is the server's issuer DID from the environment, `HELIX_ISSUER_DID`, with its key in `HELIX_SIGNING_KEY`.
 
-An agent has no identity credential. Its DID, its attestations and the grants given to it are all there is.
+An agent has no identity credential. Its passport, its base visas and the service visas (grants, `DelegationCredential`) given to it are all there is.
 
 ### The Entity Card
 
@@ -57,11 +59,11 @@ Next to the DID document sits the agent's **Entity Card**, `card.json`. The DID 
 | --- | --- |
 | `id`, `entityType`, `name` | The agent's DID, `agent`, and its name |
 | `kid`, `publicKeyJwk` | The DID document's first assertion key |
-| `capabilities` | One entry per scope, each holding the agent's active capability attestations for it |
+| `capabilities` | One entry per scope, each holding the agent's active base visas for it |
 | `didDocument` | The URL of the DID document |
 | `proofProfile` | The per-request proof profile, `org.kya-os/proof.v1` |
 
-A card never carries a proof or a conformance level: a verifier works the level out itself. A card HelixID serves has no `revocation` entry of its own either. A revoked agent's attestations are revoked and its DID is deactivated, so its `did.json` and `card.json` answer `410`.
+A card never carries a proof or a conformance level: a verifier works the level out itself. A card HelixID serves has no `revocation` entry of its own either. A revoked agent's base visas are revoked and its DID is deactivated, so its `did.json` and `card.json` answer `410`.
 
 A service reads the card when it verifies a call. Cards and DID documents HelixID hosts are served with `Cache-Control: public, max-age=300`.
 
@@ -82,7 +84,7 @@ A verifier treats both the same way: it checks a signature against the key in th
 
 ## Users
 
-The users an agent acts for need no `did:web` and no account at HelixID. When a user gives consent, HelixID signs the grant with a `did:key` it keeps for that user at that one service (one key per service DID and service user id). The service never holds that key. Once every grant a user key signed has ended, the key is shredded.
+The users an agent acts for need no `did:web` and no account at HelixID. When a user gives consent, HelixID signs the service visa with a `did:key` it keeps for that user at that one service (one key per service DID and service user id). The service never holds that key. Once every service visa a user key signed has ended, the key is shredded.
 
 ## Other DID methods
 
@@ -109,4 +111,4 @@ Every write must be authorized by the server, and a server that configures no au
 
 ## Identity is not authority
 
-A DID proves *who signed*. It says nothing about what that signer may do — that is the job of [capability attestations](./verifiable-credentials.md) and [grants](./delegation.md). Conflating the two is the mistake that makes raw Ed25519 signing look like a sufficient substitute for HelixID; see [Why not just use raw Ed25519?](../comparisons/why-not-just-use.md#ed25519-signing-is-simpler).
+A DID proves *who signed*. It says nothing about what that signer may do — that is the job of [base visas](./verifiable-credentials.md) and [service visas](./delegation.md). Conflating the two is the mistake that makes raw Ed25519 signing look like a sufficient substitute for HelixID; see [Why not just use raw Ed25519?](../comparisons/why-not-just-use.md#ed25519-signing-is-simpler).

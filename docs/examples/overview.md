@@ -28,9 +28,9 @@ docker compose up --build
 
 | Demo | Language | What it proves | LLM key |
 | --- | --- | --- | --- |
-| [`e2e-consent-demo`](./consent-demo.md) | TypeScript | Two independent service providers each ask the user's consent on HelixID's consent page, where the user picks how long to allow and their own key signs one grant; a second booking with the same provider reuses the grant instead of asking again | optional |
+| [`e2e-consent-demo`](./consent-demo.md) | TypeScript | Two independent service providers each ask the user's consent on HelixID's consent page, where the user picks how long to allow and their own key signs one service visa (a grant, `DelegationCredential`); a second booking with the same provider reuses the service visa instead of asking again | optional |
 | `e2e-consent-demo-py` | Python | The same flow through `helixid-sdk-py` | optional |
-| [`e2e-travel-concierge`](./travel-concierge.md) | TypeScript | An LLM agent signs a request proof per call; the MCP service verifies it in-process before a tool runs, on the agent's own capability attestations or on a hand-off another agent signed | **required** |
+| [`e2e-travel-concierge`](./travel-concierge.md) | TypeScript | An LLM agent signs a request proof per call; the MCP service verifies it in-process before a tool runs, on the agent's own base visas (capability attestations, `CapabilityAttestationCredential`) or on a service visa another agent signed | **required** |
 | `e2e-travel-concierge-py` | Python | The same flow through `helixid-sdk-py` | **required** |
 
 New here? Run **[the consent demo](./consent-demo.md)** — it needs no API key and shows the whole identity → consent → verification → action → audit story end to end.
@@ -82,7 +82,7 @@ The Travel Concierge chat has no sign-in. HelixID's consent page has no sign-in 
 
 **"Gemini is temporarily unavailable" or rate-limited.** Nothing is wrong with your setup — the free Google AI Studio tier returns `503 UNAVAILABLE` under load and rate-limits quickly. The **consent demos fall back to a scripted planner** and keep working; the chat header switches to `Scripted planner`. The **travel-concierge demos have no fallback** and surface the error until the provider recovers. Set `LLM_PROVIDER=anthropic` or `openai` in `.env` for a steadier run.
 
-**A booking is refused as revoked after a long pause.** An agent that holds its own key signs its own status list, which holds the revocation entries of the hand-offs it starts. The list lapses after the API's status-list lifetime unless the agent signs it again. The demos sign it again before each call, but a stack left running for days may still hold stale state. Reset it:
+**A booking is refused as revoked after a long pause.** An agent that holds its own key signs its own status list, which holds the revocation entries of the service visas it passes on. The list lapses after the API's status-list lifetime unless the agent signs it again. The demos sign it again before each call, but a stack left running for days may still hold stale state. Reset it:
 
 ```bash
 docker compose down -v && docker compose up --build
@@ -132,11 +132,11 @@ pnpm example:revocation-check
 pnpm example:delegation-demo
 ```
 
-None needs an LLM or Docker. Each one creates a service and agents that hold their own keys. One agent hands work to another with a hand-off it signs itself, and the calling agent signs a request proof for every tool call. What each one does: [Example Scripts](./local-verification.md) and [Delegation Chain](./delegation-chain.md).
+None needs an LLM or Docker. Each one creates a service and agents that hold their own keys. One agent hands work to another with a service visa it signs itself, and the calling agent signs a request proof for every tool call. What each one does: [Example Scripts](./local-verification.md) and [Delegation Chain](./delegation-chain.md).
 
 ### Framework middleware
 
-`examples/framework-middleware` exercises the real LangChain and MCP adapters against the live API, with no mocked client: an agent with its own key, a request proof on every MCP request, and a service that verifies it in-process with `helixidMCPMiddleware` and `createLocalVerifier`. The agent carries no chain: it calls on its own capability attestations, which the service accepts by default for the scopes it offers.
+`examples/framework-middleware` exercises the real LangChain and MCP adapters against the live API, with no mocked client: an agent with its own key, a request proof on every MCP request, and a service that verifies it in-process with `helixidMCPMiddleware` and `createLocalVerifier`. The agent carries no chain: it calls on its own base visas, which the service accepts by default for the scopes it offers.
 
 Set `HELIX_ADMIN_API_KEY` in `.env`, start the server, then:
 
@@ -148,8 +148,8 @@ pnpm example:middleware:mcp
 
 | Script | What it shows |
 | --- | --- |
-| `example:middleware:setup` | Registers a service (`POST /v1/services`), creates an agent that holds its own key (`POST /v1/agents`) with capability attestations for `read:orders` and `read:catalog`, and runs `helix init` for it. Run it once |
-| `example:middleware:langchain` | `HelixIDToolWrapper` wraps an orders tool; the tool signs the MCP request it sends with `signCurrentRequest`, and the orders server's middleware verifies it. A second tool asking for `write:inventory`, which the agent is not attested for, is refused |
+| `example:middleware:setup` | Registers a service (`POST /v1/services`), creates an agent that holds its own key (`POST /v1/agents`) with base visas for `read:orders` and `read:catalog`, and runs `helix init` for it. Run it once |
+| `example:middleware:langchain` | `HelixIDToolWrapper` wraps an orders tool; the tool signs the MCP request it sends with `signCurrentRequest`, and the orders server's middleware verifies it. A second tool asking for `write:inventory`, which the agent has no base visa for, is refused |
 | `example:middleware:mcp` | `kyaos.withRequestProof` signs `tools/call` requests: allowed for `read:orders`, the same request sent again refused (`nonce_replayed`), and `write:inventory` refused for a missing scope |
 
 The setup script writes the agent's files (`did.json`, `card.json`, `signing-key.env`) and `agent.json`, which records the agent's DID, key id and service, to `examples/framework-middleware/agent/`. That directory is ignored by Git. The admin key is needed for setup only: it never signs as the agent.

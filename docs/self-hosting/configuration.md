@@ -79,7 +79,7 @@ What `HELIX_ISSUER_DID` defaults to:
 
 Agents, services and owners created through `POST /v1/agents`, `POST /v1/services` and `POST /v1/owners` with Helix hosting get a DID of the shape `did:web:<DID_DOMAIN>:<kind>:<random hex>`, where `<kind>` is `accounts`, `agents` or `services`, whatever `DID_METHOD` says. The API serves each DID document at `/<kind>/<hex>/did.json`, the Entity Card at `/<kind>/<hex>/card.json`, and the issuer's document at `/.well-known/did.json`. `DID_DOMAIN` therefore has to be the host verifiers will actually fetch from, over HTTPS in any real deployment. `DID_METHOD` decides which method the issuer and `POST /v1/dids` use.
 
-The open-source server has no accounts, so `HELIX_ISSUER_DID` is the `controller` named in each agent's DID document. It signs the agent's capability attestations, the status list they sit on, and the revocation signals, with `HELIX_SIGNING_KEY`.
+The open-source server has no accounts, so `HELIX_ISSUER_DID` is the `controller` named in each agent's DID document. It signs the agent's base visas (capability attestations, `CapabilityAttestationCredential`), the status list they sit on, and the revocation signals, with `HELIX_SIGNING_KEY`.
 
 ### Hedera
 
@@ -110,15 +110,15 @@ As a safety check, a server whose `NODE_ENV` is not `test` refuses to start agai
 
 | Variable | Notes |
 | --- | --- |
-| `HELIX_SIGNING_KEY` | Hex-encoded Ed25519 private key (raw 32 bytes, or PKCS8 DER seed hex). The issuer's key: it signs the capability attestations of every agent this server onboards, the issuer's status list, and the revocation signals. **This is the trust anchor for your entire domain.** If an issuer DID record already exists and its public key does not match this key, the server refuses to start. |
-| `HELIX_ADMIN_API_KEY` | Required, at least 16 characters. Sent as `x-admin-api-key`. Protects creating agents, services and owners, their custody and keys, revoking agents, attestations and delegation links, credential list, issue, register, revoke and renew, `POST /v1/status-list`, the revocation webhooks, and the audit log and recorder. See [HTTP API](../sdk/http-api.md#authentication). |
+| `HELIX_SIGNING_KEY` | Hex-encoded Ed25519 private key (raw 32 bytes, or PKCS8 DER seed hex). The issuer's key: it signs the base visas of every agent this server onboards, the issuer's status list, and the revocation signals. **This is the trust anchor for your entire domain.** If an issuer DID record already exists and its public key does not match this key, the server refuses to start. |
+| `HELIX_ADMIN_API_KEY` | Required, at least 16 characters. Sent as `x-admin-api-key`. Protects creating agents, services and owners, their custody and keys, revoking agents, base visas and service visas, credential list, issue, register, revoke and renew, `POST /v1/status-list`, the revocation webhooks, and the audit log and recorder. See [HTTP API](../sdk/http-api.md#authentication). |
 
 ```bash
 openssl rand -hex 32
 ```
 
 :::danger[Never commit these]
-`HELIX_SIGNING_KEY` signs every capability attestation this server issues. `HELIX_ADMIN_API_KEY` can create agents, give them scopes, and revoke anything. Keep both out of source control, out of committed env files, and out of logs. The schema enforces 16 characters for the admin key; use at least 32 random characters in any real environment. See the [Security Model](../security/security-model.md).
+`HELIX_SIGNING_KEY` signs every base visa this server issues. `HELIX_ADMIN_API_KEY` can create agents, give them scopes, and revoke anything. Keep both out of source control, out of committed env files, and out of logs. The schema enforces 16 characters for the admin key; use at least 32 random characters in any real environment. See the [Security Model](../security/security-model.md).
 :::
 
 ## Key custody
@@ -127,7 +127,7 @@ The open-source server holds no agent keys. An agent created with `POST /v1/agen
 
 The server does hold two kinds of private keys, each encrypted with AES-256-GCM:
 
-- **The users' consent keys.** When a user approves a consent request, the grant is signed with a `did:key` the server keeps for that user (one per service and service user). These keys live in the key store, encrypted under `HELIX_KEY_STORE_KEK`. They are shredded once every grant they signed has expired.
+- **The users' consent keys.** When a user approves a consent request, the service visa (a grant, `DelegationCredential`) is signed with a `did:key` the server keeps for that user (one per service and service user). These keys live in the key store, encrypted under `HELIX_KEY_STORE_KEK`. They are shredded once every service visa they signed has expired.
 - **Keys from the older onboarding paths.** Redeeming an enrollment token (`POST /v1/onboard`, or `POST /v1/agents` with `enrollmentToken`) and enrolling a service without a custody choice make the server generate the key itself. These keys are encrypted under `HOSTED_KEY_ENCRYPTION_KEY`.
 
 | Variable | Default | Notes |
@@ -138,7 +138,7 @@ The server does hold two kinds of private keys, each encrypted with AES-256-GCM:
 | `KEY_ROTATION_OVERLAP_SECONDS` | `86400` | 0 to 30 days. How long a replaced key stays listed beside the new one after a rotation. A request may set its own. |
 
 :::danger[Set the key-encryption keys before creating anything you want to keep]
-If `HELIX_KEY_STORE_KEK` is unset outside production, the server generates a random key each time it starts. The users' consent keys encrypted under the previous process's key can no longer be decrypted after a restart, so the server can no longer sign with them: withdrawing a grant they signed, or re-signing their status lists, fails. The rows are still in the database; they are just unreadable. The same goes for `HOSTED_KEY_ENCRYPTION_KEY` and the keys of the older onboarding paths. That is acceptable for a throwaway local run and nothing else.
+If `HELIX_KEY_STORE_KEK` is unset outside production, the server generates a random key each time it starts. The users' consent keys encrypted under the previous process's key can no longer be decrypted after a restart, so the server can no longer sign with them: withdrawing a service visa they signed, or re-signing their status lists, fails. The rows are still in the database; they are just unreadable. The same goes for `HOSTED_KEY_ENCRYPTION_KEY` and the keys of the older onboarding paths. That is acceptable for a throwaway local run and nothing else.
 
 Treat these keys like the signing key: generate them once (`openssl rand -hex 32`), store them in a secret manager, back them up, and never change them without a plan. Losing one has the same effect as leaving it unset.
 :::
@@ -163,8 +163,8 @@ An agent or service with `didHosting: "own"` publishes its `did.json` and `card.
 | Variable | Default | Bounds | Notes |
 | --- | --- | --- | --- |
 | `CONSENT_REQUEST_TTL_SECONDS` | `600` | 30–86400 | How long a consent request waits for the user. |
-| `CONSENT_MAX_WINDOW_SECONDS` | `31536000` (365 days) | 60 s to 5 years | The longest grant a consent request may ask for. |
-| `USER_KEY_SHRED_INTERVAL_SECONDS` | `3600` | 0–86400 | How often the server shreds user consent keys whose grants have all expired. `0` turns the job off; run it with `POST /v1/consent/keys/shred` instead. |
+| `CONSENT_MAX_WINDOW_SECONDS` | `31536000` (365 days) | 60 s to 5 years | The longest service visa a consent request may ask for. |
+| `USER_KEY_SHRED_INTERVAL_SECONDS` | `3600` | 0–86400 | How often the server shreds user consent keys whose service visas have all expired. `0` turns the job off; run it with `POST /v1/consent/keys/shred` instead. |
 
 ## Tokens and TTLs
 

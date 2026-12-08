@@ -67,7 +67,7 @@ pip install -e ".[dev,all]"
 
 ## Choosing key custody
 
-Every agent has a DID and an Ed25519 key. You choose where the private key lives. Application code is the same in both cases: only the line that builds the signer differs.
+Every agent has a passport (its DID) and an Ed25519 key. You choose where the private key lives. Application code is the same in both cases: only the line that builds the signer differs.
 
 | | Helix-held key | Own key |
 | --- | --- | --- |
@@ -208,7 +208,7 @@ pnpm install
 pnpm dev
 ```
 
-The server holds no agent or service keys. The one kind of key it holds is each user's consent key: a `did:key` it creates per user and service, which signs the grant when the user approves on the consent page. `HELIX_KEY_STORE_KEK` encrypts those keys. Without it the server falls back to `HOSTED_KEY_ENCRYPTION_KEY`, and outside production to a random key for the life of the process, so the consent keys become unreadable after a restart. In production the server refuses to start with neither set. Production also needs `AUDIT_RECORDER_SIGNING_KEY`, a separate key from `HELIX_SIGNING_KEY`.
+The server holds no agent or service keys. The one kind of key it holds is each user's consent key: a `did:key` it creates per user and service, which signs the service visa (a grant, `DelegationCredential`) when the user approves on the consent page. `HELIX_KEY_STORE_KEK` encrypts those keys. Without it the server falls back to `HOSTED_KEY_ENCRYPTION_KEY`, and outside production to a random key for the life of the process, so the consent keys become unreadable after a restart. In production the server refuses to start with neither set. Production also needs `AUDIT_RECORDER_SIGNING_KEY`, a separate key from `HELIX_SIGNING_KEY`.
 
 Every call to the server's admin routes carries the admin key in the `x-admin-api-key` header. The full variable list, including Postgres and Redis, is in [Environment & Configuration](../self-hosting/configuration.md).
 
@@ -276,9 +276,9 @@ On the service side, one gate verifies every call: `helixMcpGate` in TypeScript,
 
 ## Acting for a user
 
-An agent can call a service on its own capability attestations, with no grant. A tool that needs a user's consent refuses such a call with `needs_authorization` and a link. The service signs its user in and sends them to Helix's consent page. There the user picks how long to allow the agent (5 minutes, 1 hour, 1 day, 7 days, 30 days, or the longest the service offers), can untick any of the requested scopes, and signs one grant with their own key. A grant is never renewed: when it ends, or the user withdraws it, the user is asked again.
+An agent can call a service on its own base visas (capability attestations, `CapabilityAttestationCredential`), with no service visa. A tool that needs a user's consent refuses such a call with `needs_authorization` and a link. The service signs its user in and sends them to Helix's consent page. There the user picks how long to allow the agent (5 minutes, 1 hour, 1 day, 7 days, 30 days, or the longest the service offers), can untick any of the requested scopes, and signs one service visa with their own key. A service visa is never renewed: when it ends, or the user withdraws it, the user is asked again.
 
-`callWithConsent` runs that loop for one tool call. It sends the call with a request proof and any grant it holds for this user at this service. On `needs_authorization` it checks the service's signature on the answer, asks Helix for a grant the user already gave, and otherwise hands you the link, waits for the user (5 minutes by default) and sends the call again with the new grant. The grant travels in `_meta["org.kya-os/delegation-chain"]`.
+`callWithConsent` runs that loop for one tool call. It sends the call with a request proof and any service visa it holds for this user at this service. On `needs_authorization` it checks the service's signature on the answer, asks Helix for a service visa the user already gave, and otherwise hands you the link, waits for the user (5 minutes by default) and sends the call again with the new service visa. The service visa travels in `_meta["org.kya-os/delegation-chain"]`.
 
 <Tabs groupId="sdk-language">
 <TabItem value="ts" label="TypeScript">
@@ -349,8 +349,8 @@ result = kyaos.consent.call_with_consent(
 </TabItem>
 </Tabs>
 
-There is no chain file to keep. The grant is held in memory per user and service, and filed at Helix under the `forUser` label (`for_user` in Python), so after a restart the SDK finds it again. Once a service asks for consent, a call without that label fails with `ConsentFlowError` reason `for_user_required`. Pass `waitForUser: false` (`wait_for_user=False`) to get `status: 'authorization_required'` and the link back at once; the next call picks the grant up after the user approved.
+There is no chain file to keep. The service visa is held in memory per user and service, and filed at Helix under the `forUser` label (`for_user` in Python), so after a restart the SDK finds it again. Once a service asks for consent, a call without that label fails with `ConsentFlowError` reason `for_user_required`. Pass `waitForUser: false` (`wait_for_user=False`) to get `status: 'authorization_required'` and the link back at once; the next call picks the service visa up after the user approved.
 
 An agent that uses the official MCP client can connect through `helixTransport` (`helix_transport` in Python) instead. It signs every call and runs the same loop inside, with the user label passed as `user`.
 
-See [Delegation & Grants](../concepts/delegation.md) for how grants are issued, handed on to other agents, and revoked.
+See [Delegation & Service Visas](../concepts/delegation.md) for how service visas are issued, handed on to other agents, and revoked.

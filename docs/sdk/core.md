@@ -26,7 +26,7 @@ If you are building against HelixID, you want [`@helixid/sdk-js`](./sdk-js.md) o
 `@helixid/core` at **0.1.x** was an older, different package from before the repository split. From 1.0.0 the name is the API layer described here.
 
 - **4.0.0** removed Verifiable Presentations: agents prove each call with a request proof, and `POST /v1/verify` runs the verifier. The service delegation-grant routes went with them.
-- **5.0.0** removed the agent's identity credential. An agent is its DID, its capability attestations and the grants given to it. The agent's account signs its attestations, and each carries the agent's `maxDelegationDepth`. A Helix-held key became the built-in custody default, and `POST /v1/agents/:did/revoke` was added. A consent became one grant for the duration the user chose, never renewed; `POST /v1/grants` and consent renewal were removed.
+- **5.0.0** removed the agent's identity credential. An agent is its passport (its DID), its base visas (capability attestations, `CapabilityAttestationCredential`) and the service visas (grants, `DelegationCredential`) given to it. The agent's account signs its base visas, and each carries the agent's `maxDelegationDepth`. A Helix-held key became the built-in custody default, and `POST /v1/agents/:did/revoke` was added. A consent became one service visa for the duration the user chose, never renewed; `POST /v1/grants` and consent renewal were removed.
 - **6.0.0** made the consent page open only with a consent pass the service signs, added `POST /v1/consent/challenges` and `reuseLiveGrant`, and named the HelixID API in every service's DID document (`#helix`).
 
 The open-source `helixid` server depends on `^6.0.0`. These docs describe 6.0.1.
@@ -37,9 +37,9 @@ The open-source `helixid` server depends on `^6.0.0`. These docs describe 6.0.1.
 | Area | Responsibility |
 | --- | --- |
 | `routes/` | The HTTP surface as Fastify plugins: every endpoint in the [API reference](./http-api.md) |
-| `services/` | Business logic: DIDs, credentials and delegation links, agents, services, key custody, consent, revocation, status lists, Entity Cards, the agent registry |
+| `services/` | Business logic: DIDs, credentials and service visas, agents, services, key custody, consent, revocation, status lists, Entity Cards, the agent registry |
 | `services/custody/` | The custody choice, and the key store that keeps Helix-held keys encrypted (AES-256-GCM) |
-| `services/consent/` | Consent requests, the consent page, and the user's own `did:key` that signs each grant |
+| `services/consent/` | Consent requests, the consent page, and the user's own `did:key` that signs each service visa |
 | `repositories/` | Persistence, behind an interface |
 | `storage/` | Storage drivers: SQLite and Postgres |
 | `cache/` | DID document and status-list caching: in-process, with an optional Redis second layer |

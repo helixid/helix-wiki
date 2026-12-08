@@ -3,7 +3,7 @@ id: connections
 title: Connections
 sidebar_label: Connections
 sidebar_position: 8
-description: How the hosted service lets an agent use a user's third-party account, such as GitHub, through a grant the user approves and a fresh token on every use.
+description: How the hosted service lets an agent use a user's third-party account, such as GitHub, through a service visa the user approves and a fresh token on every use.
 ---
 
 # Connections
@@ -20,8 +20,8 @@ Connections run on the hosted service (`api.helixid.dev`). The open-source serve
 
 A connection ties together one agent, one user and one account at one **connector** (the third-party API). It rests on two things, and every use checks both:
 
-- **A grant the user approved.** When the user connects, HelixID issues a grant for the scopes the user allowed, signed with a key HelixID keeps for that user. It lasts 365 days by default.
-- **The agent's capability attestations.** The agent's own account must have given it the matching scope (shown in the console as a base visa). HelixID checks this when the connection starts, when the user approves, and on every token request. If the owner takes the scope away, the next token request is refused.
+- **A service visa the user approved.** When the user connects, HelixID issues a service visa (a grant, `DelegationCredential`) for the scopes the user allowed, signed with a key HelixID keeps for that user. It lasts 365 days by default.
+- **The agent's base visas.** The agent's own account must have given it a base visa (a capability attestation, `CapabilityAttestationCredential`) for the matching scope. HelixID checks this when the connection starts, when the user approves, and on every token request. If the owner takes the scope away, the next token request is refused.
 
 The user is named by the agent's own id for them (`userRef`); HelixID keeps no account for the user. One user can connect several accounts at one connector; a `label` tells them apart (default `default`). Asking for more later — write after read, another repository — adds a connection next to the earlier one.
 
@@ -37,18 +37,18 @@ The agent never gets a long-lived GitHub token. On every token request HelixID m
 
 Scopes name one repository each:
 
-| Scope | Allows | The agent's attestation must allow |
+| Scope | Allows | The agent's base visa must allow |
 | --- | --- | --- |
 | `repo:read:<owner>/<repo>` | Read code in one repository (clone and fetch, no push) | `github:repo:read` or `github:repo:write` |
 | `repo:write:<owner>/<repo>` | Read and push code in one repository | `github:repo:write` |
 
-All repositories of one connection must belong to one GitHub account. One token carries one permission, so a single token request cannot ask for read and write together; a write grant covers a read request.
+All repositories of one connection must belong to one GitHub account. One token carries one permission, so a single token request cannot ask for read and write together; a service visa for write covers a read request.
 
-A scope the agent's attestations do not allow is refused with `403 capability_missing`: "This agent's base visa does not allow `<scope>`: its owner must give it `<needs>`".
+A scope the agent's base visas do not allow is refused with `403 capability_missing`: "This agent's base visa does not allow `<scope>`: its owner must give it `<needs>`".
 
 ### OAuth 2.0 connectors (`oauth2`)
 
-Any OAuth 2.0 service can be added as a connector: an operator enters its endpoints, client and a catalogue of scopes with labels. For these, a token request returns the user's own upstream access token, which HelixID refreshes shortly before it expires. A scope `<s>` needs the attestation scope `<connector id>:<s>` — for example `google:openid`.
+Any OAuth 2.0 service can be added as a connector: an operator enters its endpoints, client and a catalogue of scopes with labels. For these, a token request returns the user's own upstream access token, which HelixID refreshes shortly before it expires. A scope `<s>` needs a base visa for the scope `<connector id>:<s>` — for example `google:openid`.
 
 ## What the user sees
 
@@ -91,7 +91,7 @@ const { accessToken } = await connections.getToken(
 | `status(connectionId)` | The connection's state: `pending`, `authorizing`, `active`, `denied`, `expired` or `revoked` |
 | `list(userRef, {connector?})` | The user's live connections held by this agent, newest first |
 | `waitUntilActive(connectionId, {timeoutMs?, intervalMs?})` | Waits until the user finished (default up to 10 minutes) |
-| `getToken(target, {resource?, scope?, grant?})` | A token for one use. By connector and `userRef`, HelixID uses the newest connection whose grant covers `scope` |
+| `getToken(target, {resource?, scope?, grant?})` | A token for one use. By connector and `userRef`, HelixID uses the newest connection whose service visa covers `scope` |
 | `revoke(connectionId)` | Revokes one connection |
 | `disconnect(target)` | Revokes one connection by id, or every active one at a connector for that user |
 
@@ -103,8 +103,8 @@ Refusals are thrown as `kyaos.connections.ConnectionFlowError`.
 
 - **`list_connections`** — input `{connector?}`. Returns `{ok: true, connections: [{connector, label, account, status, scopes}]}`.
 - **`disconnect_connection`** — input `{connector?, label?}`, both optional.
-  - With no `connector`, it looks at the user's active connections. With exactly one connected account (one connector and label; a read and a later write grant there count as one), it disconnects it. With several, it returns `{ok: false, error: 'connector_required', connections: [...]}` so the model can ask which one. With none, it returns `{ok: false, error: 'connection_not_found'}`.
-  - On success it returns `{ok: true, disconnected: [...], upstreamRevoked}`. HelixID revokes the grants and the upstream tokens.
+  - With no `connector`, it looks at the user's active connections. With exactly one connected account (one connector and label; a read and a later write service visa there count as one), it disconnects it. With several, it returns `{ok: false, error: 'connector_required', connections: [...]}` so the model can ask which one. With none, it returns `{ok: false, error: 'connection_not_found'}`.
+  - On success it returns `{ok: true, disconnected: [...], upstreamRevoked}`. HelixID revokes the service visas and the upstream tokens.
 
 The Python SDK has no connections client.
 
@@ -114,10 +114,10 @@ A connection ends when:
 
 - the agent disconnects it (`revoke`, `disconnect`, or the `disconnect_connection` tool);
 - the account that owns the agent revokes it on the console's **Connections** page;
-- the grant behind it is revoked (on the console, revoking that service visa);
-- **the agent is revoked.** Revoking an agent (`POST /v1/agents/:did/revoke`) ends every connection it holds at once — the grants, the upstream tokens HelixID keeps and any live GitHub installation tokens — not at its next token request. Each is audited as `delegation.revoked` with reason `agent_revoked`. See [Revoking an agent](./revocation.md#revoking-an-agent).
+- the service visa behind it is revoked, for example on the console;
+- **the agent is revoked.** Revoking an agent (`POST /v1/agents/:did/revoke`) ends every connection it holds at once — the service visas, the upstream tokens HelixID keeps and any live GitHub installation tokens — not at its next token request. Each is audited as `delegation.revoked` with reason `agent_revoked`. See [Revoking an agent](./revocation.md#revoking-an-agent).
 
-Each ending revokes the grant, revokes the user's token at the upstream where the connector supports it, and for the GitHub App revokes every live installation token at GitHub.
+Each ending revokes the service visa, revokes the user's token at the upstream where the connector supports it, and for the GitHub App revokes every live installation token at GitHub.
 
 ## Where to see them
 

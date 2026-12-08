@@ -51,9 +51,9 @@ With `DID_METHOD=hedera`, `POST /v1/onboard` does the following in one call:
 2. It asks the Hiero DID registrar for a DID-creation request for that public key.
 3. It signs the request's payload with the agent's key, which it holds in custody.
 4. It submits the signed request and waits for the new DID to become visible (up to three minutes).
-5. It issues the agent's capability attestations to the new `did:hedera` identifier.
+5. It issues the agent's base visas (capability attestations, `CapabilityAttestationCredential`) to the new `did:hedera` identifier.
 
-The caller sees the same response as with any other method: `{ agentDid, vcId }`, where `vcId` is the first capability attestation's id. `POST /v1/onboard` is the legacy enrollment route; agents created through the custody routes or the console get `did:web` identifiers.
+The caller sees the same response as with any other method: `{ agentDid, vcId }`, where `vcId` is the first base visa's id. `POST /v1/onboard` is the legacy enrollment route; agents created through the custody routes or the console get `did:web` identifiers.
 
 :::caution[Agent onboarding only, in this release]
 The registrar flow above is the only creation path the Hedera client implements. `POST /v1/services` and `POST /v1/dids` create DIDs without a signed creation request, and the client rejects that path. With `DID_METHOD=hedera`, plan on anchoring agent DIDs only.

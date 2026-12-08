@@ -3,7 +3,7 @@ id: http-api
 title: HTTP API
 sidebar_label: HTTP API
 sidebar_position: 8
-description: The HelixID HTTP routes — agents and key custody, services, consent, delegation links, verification, credentials, status lists, revocation, registry, and audit.
+description: The HelixID HTTP routes — agents and key custody, services, consent, service visas, verification, credentials, status lists, revocation, registry, and audit.
 ---
 
 # HTTP API
@@ -33,7 +33,7 @@ The route checks no key, even though a token decides an agent's name, scopes and
 | `GET` | `/health` | Open | `status`, `version`, `environment`, `storageAdapter`, `database`, `cacheAdapter`, `didMethod`, `issuerDid`. |
 | `GET` | `/.well-known/did.json` | Open | The server's issuer DID document, when the issuer is `did:web:<DID_DOMAIN>`. Otherwise `404 DID_NOT_FOUND`. |
 | `GET` | `/<kind>/<id>/did.json` | Open | The DID document for `did:web:<DID_DOMAIN>:<kind>:<id>`. `<kind>` is `accounts`, `agents` or `services`. |
-| `GET` | `/<kind>/<id>/card.json` | Open | The Entity Card for that DID. An agent's card lists its capabilities from its active capability attestations. |
+| `GET` | `/<kind>/<id>/card.json` | Open | The Entity Card for that DID. An agent's card lists its capabilities from its active base visas (capability attestations, `CapabilityAttestationCredential`). |
 | `GET` | `/<kind>/<id>/jwks.json` | Open | The DID's keys as a JWK Set, with their validity. |
 | `GET` | `/.well-known/kya-os-card.json` | Open | The Entity Card of `did:web:<DID_DOMAIN>`, the bare host, when there is one. |
 
@@ -70,13 +70,13 @@ The open-source server holds no agent keys. Every agent created through `POST /v
 | `POST` | `/v1/agents/:did/keys/recover` | Open | None. | Always `501 KEY_RECOVERY_UNAVAILABLE`. |
 | `POST` | `/v1/agents/:did/revoke` | **admin** | None. | The agent plus `revokedAttestations`, `revokedLinks`, `didDeactivated`. |
 | `POST` | `/v1/agents/:did/sign` | — | — | Refused on the open-source server: `400 CUSTODY_HELIX_UNAVAILABLE`. |
-| `POST` | `/v1/owners` | **admin** | `name`, optional `publicKeyJwk`, `kid`, custody choice. | `201` with an owner key that can sign attestations. |
+| `POST` | `/v1/owners` | **admin** | `name`, optional `publicKeyJwk`, `kid`, custody choice. | `201` with an owner key that can sign base visas. |
 | `GET` | `/v1/custody/defaults` | **admin** | None. | `{ custody: { defaultKeyCustody: "self", defaultDidHosting: "helix" }, source: "account" }` on the open-source server. |
 | `GET` | `/v1/conformance/report` | **admin** | None. | The conformance claim set, and which subjects it excludes. |
 
 The `/activate`, `/sign`, `/custody`, `/custody/finalize`, `/keys/rotate` and `/keys/revoke` routes exist for `/v1/services/:did/…` and `/v1/owners/:did/…` too.
 
-**Revoking an agent** revokes every active capability attestation it holds and every delegation link it issued, with every link below them, and then deactivates its DID. The server stops serving its DID document and card (`410`), refuses links to it, and signs nothing more for it. It cannot be undone. It is audited as `configuration.changed` with action `agent_revoked`.
+**Revoking an agent** revokes every active base visa it holds and every service visa (delegation link, `DelegationCredential`) it issued, with every service visa below them, and then deactivates its DID. The server stops serving its DID document and card (`410`), refuses service visas to it, and signs nothing more for it. It cannot be undone. It is audited as `configuration.changed` with action `agent_revoked`.
 
 **Discoverable.** `discoverable` (default `true`) decides whether the agent is listed in the Helix agent registry once it is active. It gates no access. Because the open-source server holds no agent key, it cannot register the agent itself: it logs that the agent's holder must register it with the SDK. See [Registry](#registry).
 
@@ -85,14 +85,14 @@ The `/activate`, `/sign`, `/custody`, `/custody/finalize`, `/keys/rotate` and `/
 | Method | Path | Auth | Input | Response |
 | --- | --- | --- | --- | --- |
 | `POST` | `/v1/enrollment-tokens` | **Open** | `agentName`, `requestedScopes`, optional `requestedDomains`, `expiry` (whole days; omitted or `null` means no expiry), `maxDelegationDepth` (0–5, default `0`). | `201` with `{ token, expiresAt? }`. The token looks like `enroll:<24 hex>`. |
-| `POST` | `/v1/onboard` | Enrollment token | `enrollmentToken`, optional `domains`. | `201` with `{ agentDid, vcId }`. `vcId` is the first capability attestation's id, absent with no scopes. |
+| `POST` | `/v1/onboard` | Enrollment token | `enrollmentToken`, optional `domains`. | `201` with `{ agentDid, vcId }`. `vcId` is the first base visa's id, absent with no scopes. |
 | `POST` | `/v1/agents` with `enrollmentToken` in the body | Enrollment token | `enrollmentToken`, optional `domains`. | `201` with `{ agentDid, attestations }`. |
 
 Redeeming a token this way is the exception to "the server holds no agent keys": the server generates the agent's key itself and keeps it encrypted under `HOSTED_KEY_ENCRYPTION_KEY`. See [Environment & Configuration](../self-hosting/configuration.md#key-custody).
 
 ## Agent credentials
 
-An agent has no identity credential. It is its DID, its capability attestations (one per scope, each carrying its `maxDelegationDepth`), and the grants given to it.
+An agent has no identity credential. It is its passport (its DID), its base visas (one per scope, each carrying its `maxDelegationDepth`), and the service visas given to it.
 
 | Method | Path | Auth | Input | Response |
 | --- | --- | --- | --- | --- |
@@ -106,40 +106,40 @@ An agent has no identity credential. It is its DID, its capability attestations 
 | --- | --- | --- | --- | --- |
 | `POST` | `/v1/services` | **admin** | `name`, `domain`, `requiredScopes`, optional `description`, `framework`; for a service that holds its own key, `keyCustody: "self"`, `publicKeyJwk`, `kid` and `didHosting`. | `201` with the service and its DID. |
 
-A service's DID names it as the `audience` of every request proof, and every grant for the service names it as its target. Its DID document carries a `#helix` service entry (type `HelixIdService`) naming the HelixID API its consent requests go to. A service that holds its own key signs its own consent requests. A body without `keyCustody` or `didHosting` takes the older path: the server generates the service's key and keeps it encrypted under `HOSTED_KEY_ENCRYPTION_KEY`.
+A service's DID names it as the `audience` of every request proof, and every service visa for the service names it as its target. Its DID document carries a `#helix` service entry (type `HelixIdService`) naming the HelixID API its consent requests go to. A service that holds its own key signs its own consent requests. A body without `keyCustody` or `didHosting` takes the older path: the server generates the service's key and keeps it encrypted under `HOSTED_KEY_ENCRYPTION_KEY`.
 
 ## Consent
 
-A user gives an agent a grant at Helix's consent page. The service signs its user in, signs a consent request, and sends the user to the page with a consent pass. HelixID runs no end-user login. See [Delegation & Grants](../concepts/delegation.md).
+A user gives an agent a service visa at Helix's consent page. The service signs its user in, signs a consent request, and sends the user to the page with a consent pass. HelixID runs no end-user login. See [Delegation & Service Visas](../concepts/delegation.md).
 
 | Method | Path | Auth | Input | Response |
 | --- | --- | --- | --- | --- |
-| `POST` | `/v1/consent/requests` | Signed by the service (`helix-consent-request+jwt`) | `{ request }`. Claims: `grant` (the unsigned root grant: invoker, `invocationTarget` = the service, `allowedAction`, `validUntil`), `serviceUserId`, optional `display`, `returnUrl`, `challengeRef`, `reuseLiveGrant`. | `201` with `{ id, authorizationUrl, resultUrl, expiresAt, status }`. |
-| `GET` | `/v1/consent/requests/:id` | Open (the id is unguessable) | None. | `{ id, status, expiresAt, consentId?, hop? }`. `status` is `pending`, `approved`, `denied` or `expired`; `hop` is the grant once approved. |
-| `POST` | `/v1/consent/grants` | Signed by the agent or the service (`helix-consent-lookup+jwt`) | `{ request }`. | `200` with `{ grants }`: live grants only, newest first. |
+| `POST` | `/v1/consent/requests` | Signed by the service (`helix-consent-request+jwt`) | `{ request }`. Claims: `grant` (the unsigned root service visa: invoker, `invocationTarget` = the service, `allowedAction`, `validUntil`), `serviceUserId`, optional `display`, `returnUrl`, `challengeRef`, `reuseLiveGrant`. | `201` with `{ id, authorizationUrl, resultUrl, expiresAt, status }`. |
+| `GET` | `/v1/consent/requests/:id` | Open (the id is unguessable) | None. | `{ id, status, expiresAt, consentId?, hop? }`. `status` is `pending`, `approved`, `denied` or `expired`; `hop` is the service visa once approved. |
+| `POST` | `/v1/consent/grants` | Signed by the agent or the service (`helix-consent-lookup+jwt`) | `{ request }`. | `200` with `{ grants }`: live service visas only, newest first. |
 | `POST` | `/v1/consent/challenges` | Signed by the agent (`helix-consent-lookup+jwt`) | `{ request }` with `serviceDid`, `challengeRef`. | The consent request the service made for that challenge, as `GET /v1/consent/requests/:id` answers. `404 CONSENT_REQUEST_NOT_FOUND` until the service made one. |
-| `POST` | `/v1/consent/withdrawals` | Signed by the service or the agent (`helix-consent-withdrawal+jwt`) | `{ request }` with `consentId`. | `{ consentId, userDid, revoked }`. The grant and every link below it are revoked. |
+| `POST` | `/v1/consent/withdrawals` | Signed by the service or the agent (`helix-consent-withdrawal+jwt`) | `{ request }` with `consentId`. | `{ consentId, userDid, revoked }`. The service visa and every service visa below it are revoked. |
 | `POST` | `/v1/consent/keys/shred` | **admin** | None. | `{ shredded }`. Runs the user-key shred job now. |
 | `GET` | `/consent/:id?pass=<jws>` | Consent pass | A pass the service signed (`helix-consent-pass+jwt`, at most 120 seconds, used once). | The consent page (HTML). The pass starts a page session (cookie) and redirects to the page without it. Without a pass or a session: `403`, a page that says to start at the service. |
 | `POST` | `/consent/:id/approve`, `/consent/:id/deny` | Page session | Form posts from the page only. | `303` to the service's `returnUrl` with `?consent=approved` or `denied`, or a short HTML page. |
 
-The consent request is refused with `403 CONSENT_GRANT_SCOPE_NOT_ALLOWED` when it asks for a scope the agent holds no active capability attestation for. The check is skipped for an agent this server did not onboard. A request from a service the server does not know is refused with `403 CONSENT_SERVICE_UNKNOWN`.
+The consent request is refused with `403 CONSENT_GRANT_SCOPE_NOT_ALLOWED` when it asks for a scope the agent holds no active base visa for. The check is skipped for an agent this server did not onboard. A request from a service the server does not know is refused with `403 CONSENT_SERVICE_UNKNOWN`.
 
-On the page the user picks how long the grant lasts (5 minutes, 1 hour, 1 day, 7 days, 30 days, or the service's own limit) and can untick requested scopes. Approving signs one grant with the user's own `did:key`. A grant is never renewed: when it ends, the agent asks again.
+On the page the user picks how long the service visa lasts (5 minutes, 1 hour, 1 day, 7 days, 30 days, or the service's own limit) and can untick requested scopes. Approving signs one service visa with the user's own `did:key`. A service visa is never renewed: when it ends, the agent asks again.
 
-## Delegation links
+## Service visas
 
-A grant is a chain of signed links. HelixID never signs the first link. A chain starts at consent, where the user's key signs it, or with a hand-off an agent signs itself, of which the server keeps a copy. See [Delegation & Grants](../concepts/delegation.md).
+A delegation chain is a list of signed service visas. HelixID never signs the first one. A chain starts at consent, where the user's key signs it, or with a hand-off an agent signs itself, of which the server keeps a copy. See [Delegation & Service Visas](../concepts/delegation.md).
 
 | Method | Path | Auth | Input | Response |
 | --- | --- | --- | --- | --- |
-| `POST` | `/v1/status-list/entries` | Signed by an agent this server knows (`helix-status-entry+jwt`), or **admin** with `issuer` | `{ request }` or `{ issuer }`. | `201` with a status entry on the signer's own list, for a link it is about to sign. |
-| `POST` | `/v1/status-list/links` | Signed by the link's issuer (`helix-link-copy+jwt`) | `{ request }` with claim `link`. | `201 { id, stored: true }`, or `200 { stored: false }` when the same copy is already kept. |
-| `POST` | `/v1/grants/:id/hops` | **admin** | `invoker`, `allowedAction`, optional `caveats`, `validUntil`. | `201` with `{ hop, chain }`: a new link under stored link `:id`, signed as that link's invoker. Works only when the server holds the invoker's key. |
-| `GET` | `/v1/grants/:id/chain` | **admin** | Link id. | `{ chain }`: the stored chain, root to leaf, that ends at `:id`. |
-| `DELETE` | `/v1/grants/:id` | **admin** | Link id. | `{ revokedVcIds }`. Revokes the link and every link below it. |
+| `POST` | `/v1/status-list/entries` | Signed by an agent this server knows (`helix-status-entry+jwt`), or **admin** with `issuer` | `{ request }` or `{ issuer }`. | `201` with a status entry on the signer's own list, for a service visa it is about to sign. |
+| `POST` | `/v1/status-list/links` | Signed by the service visa's issuer (`helix-link-copy+jwt`) | `{ request }` with claim `link`. | `201 { id, stored: true }`, or `200 { stored: false }` when the same copy is already kept. |
+| `POST` | `/v1/grants/:id/hops` | **admin** | `invoker`, `allowedAction`, optional `caveats`, `validUntil`. | `201` with `{ hop, chain }`: a new service visa under stored service visa `:id`, signed as that service visa's invoker. Works only when the server holds the invoker's key. |
+| `GET` | `/v1/grants/:id/chain` | **admin** | Service visa id. | `{ chain }`: the stored chain, root to leaf, that ends at `:id`. |
+| `DELETE` | `/v1/grants/:id` | **admin** | Service visa id. | `{ revokedVcIds }`. Revokes the service visa and every service visa below it. |
 
-A hand-off is the agent's own work: it claims an entry on its own status list, signs the link with its key, and sends the server the copy. A copy is kept only when it verifies, the signer is the issuer, the entry was handed out on the issuer's own list and not used, and a first link names the agent itself as `onBehalfOf` with `issuerType: "agent"`. A link under another must not widen it, must stay within the depth limit, and must name an active parent delegated to its issuer. Every link carries `onBehalfOf` and `issuerType` (`user` or `agent`).
+A hand-off is the agent's own work: it claims an entry on its own status list, signs the service visa with its key, and sends the server the copy. A copy is kept only when it verifies, the signer is the issuer, the entry was handed out on the issuer's own list and not used, and a first service visa names the agent itself as `onBehalfOf` with `issuerType: "agent"`. A service visa under another must not widen it, must stay within the depth limit, and must name an active parent delegated to its issuer. Every service visa carries `onBehalfOf` and `issuerType` (`user` or `agent`).
 
 ## Verification
 
@@ -154,9 +154,9 @@ A service normally verifies in its own process, with the gate in [`@helixid/mcp-
 | `proof` | The request proof the agent signed. |
 | `request` | The JSON-RPC request the proof was signed for. |
 | `expectedAudience` | The caller's own DID: the service the proof was made for. |
-| `chain` | The grant the request carried, root to leaf, when there is one. |
+| `chain` | The service visas the request carried, root to leaf, when there is one. |
 | `catalog` | The scopes the service offers. The effective scopes are intersected with it. |
-| `maxChainLength` | Can only lower the server's limit (10 links), never raise it. |
+| `maxChainLength` | Can only lower the server's limit (10 service visas), never raise it. |
 | `liveStatus` | `true` reads status lists fresh. A verdict from cached lists is at most `L2`. |
 
 The answer is `200` whether or not the proof verified: read `ok`, `level`, `effectiveScopes` and `reasons` in the body. A body that is not a verify request returns `400`.
@@ -171,9 +171,9 @@ The answer is `200` whether or not the proof verified: read `ok`, `level`, `effe
 | `GET` | `/v1/vcs/:vcId` | Open | VC id path param. | The credential and its status. |
 | `GET` | `/v1/vcs/:vcId/status` | Open | VC id path param. | `{ vcId, status }`. |
 | `POST` | `/v1/vcs/:vcId/revoke` | **admin** | VC id path param. | `{ vcId, revoked: true, revokedAt }`. `409 VC_ALREADY_REVOKED` on a repeat. |
-| `POST` | `/v1/vcs/:vcId/renew` | **admin** | Optional overrides. | `201` with the new credential. Only user credentials renew; attestations and links answer `400 VALIDATION_ERROR`. |
+| `POST` | `/v1/vcs/:vcId/renew` | **admin** | Optional overrides. | `201` with the new credential. Only user credentials renew; base visas and service visas answer `400 VALIDATION_ERROR`. |
 
-Revoking one credential here sets its bit on its issuer's status list and does not cascade. To revoke a link with everything below it, use `DELETE /v1/grants/:id` or `POST /v1/revocations`.
+Revoking one credential here sets its bit on its issuer's status list and does not cascade. To revoke a service visa with everything below it, use `DELETE /v1/grants/:id` or `POST /v1/revocations`.
 
 ## Status lists
 
@@ -186,13 +186,13 @@ Each issuer DID has one W3C Bitstring Status List, signed by that issuer. An iss
 | `PUT` | `/v1/status-list/:listId` | The issuer's proof | The list, signed by its issuer. | Accepted only with the stored bits and a proof by the issuer's key. |
 | `POST` | `/v1/status-list` | **admin** | Optional `listId`. | `201` with the list. Default: the server issuer's list. |
 
-`POST /v1/status-list/entries` and `/links` are under [Delegation links](#delegation-links).
+`POST /v1/status-list/entries` and `/links` are under [Service visas](#service-visas).
 
 ## Revocation and signals
 
 | Method | Path | Auth | Input | Response |
 | --- | --- | --- | --- | --- |
-| `POST` | `/v1/revocations` | Signed by the revoker (`kya-os-revocation+jwt`), or **admin** with `revoker` | `{ request }` with claim `credentialId`; or `{ credentialId, revoker }`. | `{ credentialId, revoker, revoked }`: the credential and every link below it. |
+| `POST` | `/v1/revocations` | Signed by the revoker (`kya-os-revocation+jwt`), or **admin** with `revoker` | `{ request }` with claim `credentialId`; or `{ credentialId, revoker }`. | `{ credentialId, revoker, revoked }`: the credential and every service visa below it. |
 | `GET` | `/v1/events/revocations` | Open | Optional `Last-Event-ID`. | Server-sent events: one signed Security Event Token per revoked credential. |
 | `GET`, `POST`, `DELETE` | `/v1/events/revocations/webhooks` | **admin** | `{ url }`. | `{ webhooks }`. Each SET is pushed to these URLs too. |
 
@@ -258,7 +258,7 @@ Routes that need the self-hosted admin key, such as `POST /v1/status-list` or th
 | --- | --- |
 | `POST /v1/agents/:did/vp`, `POST /v1/vp/verify` | There are no Verifiable Presentations. The agent signs a request proof; the service verifies it, or calls `POST /v1/verify`. |
 | `POST /v1/grants` | A chain starts at user consent (`POST /v1/consent/requests`) or with a hand-off the agent signs itself (`POST /v1/status-list/entries`, then `/links`). |
-| `POST /v1/consent/renewals` | Nothing. A grant is never renewed; the agent asks for consent again when it ends. |
+| `POST /v1/consent/renewals` | Nothing. A service visa is never renewed; the agent asks for consent again when it ends. |
 | `POST /v1/agents/:did/delegate` | A hand-off, or `POST /v1/grants/:id/hops`. |
 | `POST /v1/service-delegation-grants`, `GET /v1/service-delegation-grants/agent-scopes` | The consent link a `needs_authorization` answer carries. |
 | `/v1/vcs/grant/prepare`, `/v1/vcs/grant/finalize` | Nothing. |
@@ -293,7 +293,7 @@ The codes you are most likely to meet:
 | `DID_NOT_FOUND` | 404 | No such DID on this server, or an agent the registry does not list. |
 | `DID_DEACTIVATED` | 410 | The DID was deactivated, for example because the agent was revoked. |
 | `DID_DOCUMENT_UNRESOLVED` | 422 | An own-hosted `did.json` or `card.json` does not resolve to what was registered. |
-| `VC_NOT_FOUND` | 404 | No such credential, or no such link. |
+| `VC_NOT_FOUND` | 404 | No such credential, or no such service visa. |
 | `VC_ALREADY_REVOKED` | 409 | Revoking a credential that is already revoked. |
 | `VC_INVALID_PRIVILEGE_SCOPE` | 400 | A requested scope is not a valid scope. |
 | `INVALID_EXPIRY` | 400 | An enrollment token `expiry` that is not a positive whole number of days. |
@@ -305,9 +305,9 @@ The codes you are most likely to meet:
 | `CUSTODY_STATE_INVALID` | 409 | The subject is not in a state that allows this, for example not yet active. |
 | `AGENT_REVOKED` | 403 | The agent was revoked. |
 | `KEY_RECOVERY_UNAVAILABLE` | 501 | Lost-key recovery is not available. |
-| `MAX_DELEGATION_DEPTH_EXCEEDED` | 400 | A new link would pass the agent's delegation depth limit. |
-| `DELEGATION_CHAIN_INVALID` | 400 | A link copy or new link breaks a chain rule (`409` for a duplicate, `403` for the wrong signer). |
-| `DELEGATION_PARENT_VC_NOT_FOUND` | 404 | No stored link with that id. |
+| `MAX_DELEGATION_DEPTH_EXCEEDED` | 400 | A new service visa would pass the agent's delegation depth limit. |
+| `DELEGATION_CHAIN_INVALID` | 400 | A service visa copy or new service visa breaks a chain rule (`409` for a duplicate, `403` for the wrong signer). |
+| `DELEGATION_PARENT_VC_NOT_FOUND` | 404 | No stored service visa with that id. |
 | `SERVICE_ALREADY_EXISTS` | 409 | A service with that name is already enrolled. |
 | `STATUS_LIST_UNSIGNED` | 503 | The issuer has not signed its list's current bits. |
 | `REVOCATION_REQUEST_INVALID` | 400 | The revocation request is malformed. |
@@ -316,14 +316,14 @@ The codes you are most likely to meet:
 | `CONSENT_REQUEST_INVALID` | 400 | A signed request is malformed, its `aud` or `iat` is wrong, or its `jti` was used. `403` when the signer is not the party the request is for. |
 | `CONSENT_REQUEST_SIGNATURE_INVALID` | 401 | A signed request's signature does not verify against the signer's DID. |
 | `CONSENT_SERVICE_UNKNOWN` | 403 | The service is not enrolled on this server, or was revoked. |
-| `CONSENT_GRANT_SCOPE_NOT_ALLOWED` | 403 | The consent request asks for a scope the agent has no capability attestation for. |
+| `CONSENT_GRANT_SCOPE_NOT_ALLOWED` | 403 | The consent request asks for a scope the agent has no base visa for. |
 | `CONSENT_REQUEST_NOT_FOUND` | 404 | No such consent request. |
 | `CONSENT_REQUEST_CLOSED` | 410 | The consent request already ended: approved, denied or expired. |
 | `CONSENT_PASS_INVALID` | 403 | The consent pass is missing, expired, used, or not signed by the request's service. |
 | `CONSENT_PAGE_SESSION_INVALID` | 403 | An approve or deny that did not come from the page's own session. |
 | `CONSENT_DURATION_INVALID` | 400 | No duration, or one the page did not offer. |
 | `CONSENT_SCOPES_INVALID` | 400 | No scope left ticked, or one that was not requested. |
-| `CONSENT_GRANT_ALTERED` | 409 | The grant changed between showing the page and approving it. |
+| `CONSENT_GRANT_ALTERED` | 409 | The service visa changed between showing the page and approving it. |
 | `CONSENT_NOT_FOUND` | 404 | No such consent to withdraw. |
 | `CONSENT_WITHDRAWN` | 409 | The consent was already withdrawn. |
 | `CHALLENGE_NOT_FOUND` | 404 | Unknown challenge. |

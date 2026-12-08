@@ -14,7 +14,7 @@ Four ways in, depending on what you want to see.
 | --- | --- | --- | --- |
 | **[The two halves in code](#the-two-halves-in-code)** | 5 min | Node or Python | Seeing what an agent sends and what a service checks |
 | **[MCP quickstart](./mcp-quickstart.md)** | 5 min | Node + pnpm | Putting an MCP server behind per-tool scopes, with no HelixID server needed to start |
-| **[Consent demo](../examples/consent-demo.md)** | ~10 min | Docker | Watching a **user** grant consent and following the audit trail — the best overview of what HelixID is for |
+| **[Consent demo](../examples/consent-demo.md)** | ~10 min | Docker | Watching a **user** give consent and following the audit trail — the best overview of what HelixID is for |
 | **[Travel Concierge demo](../examples/travel-concierge.md)** | ~10 min | Docker + LLM key | A real LLM agent calling a protected MCP tool, plus revocation and delegation |
 
 New here? Run the **[consent demo](../examples/consent-demo.md)** — it needs no API key and shows the whole identity → consent → verification → action → audit story end to end.
@@ -57,7 +57,7 @@ The SDK needs Python 3.9 or later; the `mcp-middleware` extra needs 3.10 or late
 Create the agent in the hosted console at [app.helixid.dev](https://app.helixid.dev):
 
 1. Sign up and verify your email. Until the email is verified, the console and the API refuse everything else (`EMAIL_NOT_VERIFIED`).
-2. Enroll an agent and give it its scopes. The console calls the agent's DID its *passport* and each scope's capability attestation a *base visa*. The key choice starts on **Helix-held key with Helix hosting** (the console calls it "Fully custodial" with "DID served by Helix"), the hosted default: HelixID keeps the agent's key, signs when the agent asks, and serves the agent's DID document and Entity Card.
+2. Enroll an agent and give it its scopes. The agent gets a passport (its DID) and one base visa (a capability attestation, `CapabilityAttestationCredential`) per scope. The key choice starts on **Helix-held key with Helix hosting** (the console calls it "Fully custodial" with "DID served by Helix"), the hosted default: HelixID keeps the agent's key, signs when the agent asks, and serves the agent's DID document and Entity Card.
 3. On the **API keys** page, create a key for that agent. Each key belongs to one agent or one service, and an agent's key can only sign for that agent. The key is shown once.
 
 Where the agent runs, set `HELIX_AGENT_DID` to the agent's DID and `HELIX_API_KEY` to its API key.
@@ -154,9 +154,9 @@ app = HelixMcpGate(
 </TabItem>
 </Tabs>
 
-The gate verifies in the service's own process. It resolves the agent's DID document and Entity Card, and checks the proof, the agent's capability attestations and their revocation status. The HelixID API is not asked per call.
+The gate verifies in the service's own process. It resolves the agent's DID document and Entity Card, and checks the proof, the agent's base visas and their revocation status. The HelixID API is not asked per call.
 
-This path has the agent acting on its own capability attestations. To act for a **user**, the agent needs that user's grant. A tool that needs one answers `needs_authorization` with a link; the user approves on Helix's consent page, and the agent calls again with the grant. `kyaos.consent.callWithConsent` runs that loop for you — see [Acting for a user](./installation-and-modes.md#acting-for-a-user), or run the consent demo below.
+This path has the agent acting on its own base visas. To act for a **user**, the agent needs a service visa (a grant, `DelegationCredential`) from that user. A tool that needs one answers `needs_authorization` with a link; the user approves on Helix's consent page, and the agent calls again with the service visa. `kyaos.consent.callWithConsent` runs that loop for you — see [Acting for a user](./installation-and-modes.md#acting-for-a-user), or run the consent demo below.
 
 ## The two Docker demos
 

@@ -60,34 +60,34 @@ Agents do not use a wallet file. An agent's key is either held by HelixID or hel
 
 **Replaces:** the agent wallet decision above.
 
-### Helix never signs the first link
+### Helix never signs the first service visa
 
 :::note[Superseded]
-The first record here said there is no API delegation endpoint; a later version added `POST /v1/grants`, where Helix signed the root of a chain. That route is removed. What survives from both: a link is signed by whoever delegates, and verifiers enforce chain integrity and scope subsetting from the chain the request carries.
+The first record here said there is no API delegation endpoint; a later version added `POST /v1/grants`, where Helix signed the root of a chain. That route is removed. What survives from both: a service visa (a grant, `DelegationCredential`) is signed by whoever delegates, and verifiers enforce chain integrity and scope subsetting from the chain the request carries.
 :::
 
 A chain starts in one of two ways:
 
-- **At consent.** The user approves on Helix's consent page, and the grant is signed with the user's own key.
-- **With a hand-off.** An agent signs a link to another agent itself (`kyaos.handOff()`). It claims a status entry on its own list (`POST /v1/status-list/entries`), signs the link, and sends Helix a copy (`POST /v1/status-list/links`). Helix stores the copy only if the first link names the agent itself as `onBehalfOf`, with `issuerType: 'agent'`.
+- **At consent.** The user approves on Helix's consent page, and the service visa is signed with the user's own key.
+- **With a hand-off.** An agent signs a service visa for another agent itself (`kyaos.handOff()`). It claims a status entry on its own list (`POST /v1/status-list/entries`), signs the service visa, and sends Helix a copy (`POST /v1/status-list/links`). Helix stores the copy only if the first service visa names the agent itself as `onBehalfOf`, with `issuerType: 'agent'`.
 
-Every link says who it acts for (`onBehalfOf`) and who signed it (`issuerType`: `user` or `agent`). `POST /v1/grants/:id/hops` still adds a link under a stored one, for an agent whose key Helix holds.
+Every service visa says who it acts for (`onBehalfOf`) and who signed it (`issuerType`: `user` or `agent`). `POST /v1/grants/:id/hops` still adds a service visa under a stored one, for an agent whose key Helix holds.
 
 **Why:** an issuer that signs the start of every chain is an authority over every chain. With the user or the agent signing, the chain's authority comes from the party that has it. Delegation also needs no issuer round trip at use time. See [Delegation](../concepts/delegation.md).
 
-**As it stands today:** each link gets its own status-list entry. Revoking a link (`DELETE /v1/grants/:id`) revokes every link below it and leaves the links above untouched.
+**As it stands today:** each service visa gets its own status-list entry. Revoking a service visa (`DELETE /v1/grants/:id`) revokes every service visa below it and leaves the ones above untouched.
 
 ### No identity credential
 
-Since `@helixid/core` 5.0.0 an agent has no identity credential. An agent is its DID, its capability attestations, and the grants given to it. It holds one `CapabilityAttestationCredential` per scope, signed by its account: the `controller` named in its DID document. Each attestation carries the agent's delegation depth limit (`maxDelegationDepth`, 0 to 5). Helix's own key signs no credential of an account's agent; it signs its own notices, such as revocation signals. See [Who Issues What](../concepts/two-issuer-model.md).
+Since `@helixid/core` 5.0.0 an agent has no identity credential. An agent is its passport (its DID), its base visas (capability attestations), and the service visas given to it. It holds one `CapabilityAttestationCredential` per scope, signed by its account: the `controller` named in its DID document. Each base visa carries the agent's delegation depth limit (`maxDelegationDepth`, 0 to 5). Helix's own key signs no credential of an account's agent; it signs its own notices, such as revocation signals. See [Who Issues What](../concepts/two-issuer-model.md).
 
 **Replaces:** the `AgentIdentityCredential` of `@helixid/core` 4.x, and before it the pair of `HelixAgentCredential` and `DelegationGrantCredential` with the service delegation-grant routes.
 
-### Consent is one grant, signed by the user, never renewed
+### Consent is one service visa, signed by the user, never renewed
 
-Helix runs no end-user login. The service signs its user in and sends them to Helix's consent page with a single-use consent pass. The user sees the scopes asked for, can untick any of them, and picks how long the grant lasts: 5 minutes, 1 hour, 1 day, 7 days, 30 days, or the service's own limit. Helix signs one grant with a key it keeps for that user, valid exactly that long. When it ends, the agent asks again; there is no renewal. Withdrawing the consent revokes the grant.
+Helix runs no end-user login. The service signs its user in and sends them to Helix's consent page with a single-use consent pass. The user sees the scopes asked for, can untick any of them, and picks how long the service visa lasts: 5 minutes, 1 hour, 1 day, 7 days, 30 days, or the service's own limit. Helix signs one service visa with a key it keeps for that user, valid exactly that long. When it ends, the agent asks again; there is no renewal. Withdrawing the consent revokes the service visa.
 
-A consent request for a scope the agent holds no capability attestation for is refused (403 `CONSENT_GRANT_SCOPE_NOT_ALLOWED`).
+A consent request for a scope the agent holds no base visa for is refused (403 `CONSENT_GRANT_SCOPE_NOT_ALLOWED`).
 
 **Replaces:** service-signed consent grants, and consent renewal (`POST /v1/consent/renewals`), both removed.
 

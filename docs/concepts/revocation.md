@@ -23,7 +23,7 @@ That second property is what keeps revocation off the [issuer's authorization pa
 
 ## Checking a status bit
 
-The verifier does this on every call, for the agent's attestations and for every link of the grant it carries. It verifies the list's own signature before it reads a bit. To read a bit by hand:
+The verifier does this on every call, for the agent's base visas (capability attestations, `CapabilityAttestationCredential`) and for every service visa (a grant, `DelegationCredential`) in the chain it carries. It verifies the list's own signature before it reads a bit. To read a bit by hand:
 
 1. Fetch the status list from `vc.credentialStatus.statusListCredential`.
 2. Decode `encodedList` — base64url decode, then gzip decompress.
@@ -38,9 +38,9 @@ There is one list per issuer DID, signed by that issuer. A credential's revocati
 
 | Credential | Signed by | Its list |
 | --- | --- | --- |
-| Capability attestation | The account that controls the agent's DID | The account's list |
-| Consent grant | The user, with the key HelixID keeps for them at that service | The user's own list |
-| A link an agent signs (a hand-off, or a link under a chain it holds) | That agent | The agent's own list |
+| Base visa | The account that controls the agent's DID | The account's list |
+| Service visa given at consent | The user, with the key HelixID keeps for them at that service | The user's own list |
+| A service visa an agent signs (a hand-off, or one it passes on under a chain it holds) | That agent | The agent's own list |
 
 HelixID hosts these lists. It signs a list itself only for an issuer whose key it holds; an issuer that holds its own key fetches the unsigned list, signs it and puts it back.
 
@@ -54,25 +54,25 @@ An agent has no identity credential, so a card HelixID serves carries no revocat
 POST /v1/agents/:did/revoke
 ```
 
-This revokes every active capability attestation the agent holds and every link it issued, each with every link below it. Then its DID is deactivated: HelixID stops serving the agent's `did.json` and `card.json` (they answer `410`), refuses links to it, and signs nothing more for it. It cannot be undone. Calling it again revokes anything the agent gained since and changes nothing else. The answer lists `revokedAttestations`, `revokedLinks` and `didDeactivated`.
+This revokes every active base visa the agent holds and every service visa it issued, each with every service visa below it. Then its DID is deactivated: HelixID stops serving the agent's `did.json` and `card.json` (they answer `410`), refuses service visas to it, and signs nothing more for it. It cannot be undone. Calling it again revokes anything the agent gained since and changes nothing else. The answer lists `revokedAttestations`, `revokedLinks` and `didDeactivated`.
 
-Grants other parties gave the agent stay theirs to revoke, but they no longer help it: a call is refused once the agent's attestations are revoked and its DID document is gone.
+Service visas other parties gave the agent stay theirs to revoke, but they no longer help it: a call is refused once the agent's base visas are revoked and its DID document is gone.
 
-On a self-hosted server this needs the admin key. On the hosted service the account that owns the agent revokes it from the console (**Revoke agent**), and revoking it also ends every [connection](./connections.md) the agent holds at once — their grants, the upstream tokens HelixID keeps and any live GitHub installation tokens — audited as `delegation.revoked` with reason `agent_revoked`.
+On a self-hosted server this needs the admin key. On the hosted service the account that owns the agent revokes it from the console (**Revoke agent**), and revoking it also ends every [connection](./connections.md) the agent holds at once — their service visas, the upstream tokens HelixID keeps and any live GitHub installation tokens — audited as `delegation.revoked` with reason `agent_revoked`.
 
 ## Revoking a credential
 
 | What | How | Cascades |
 | --- | --- | --- |
 | One credential | `POST /v1/vcs/:vcId/revoke`, or `HelixClient.revokeVC(vcId)` | No |
-| The attestations for one scope | `DELETE /v1/agents/:did/attestations/:capability` | No |
-| A link and every link below it | `DELETE /v1/grants/:id` | Yes |
-| A consent grant | The service or the agent withdraws it: `POST /v1/consent/withdrawals` | Yes |
+| The base visas for one scope | `DELETE /v1/agents/:did/attestations/:capability` | No |
+| A service visa and every service visa below it | `DELETE /v1/grants/:id` | Yes |
+| A service visa given at consent | The service or the agent withdraws it: `POST /v1/consent/withdrawals` | Yes |
 | Any credential, by a party allowed to revoke it | `POST /v1/revocations` with a request the revoker signs (`kya-os-revocation+jwt`) | Yes |
 
-`POST /v1/revocations` needs no API key. The revoker signs the request with its own key, and HelixID accepts it from the credential's direct issuer, any issuer above it in its chain, or the issuer of the chain's first link — never from the credential's subject. A self-hosted server also accepts `{credentialId, revoker}` with the admin key, signing as a revoker whose key it holds.
+`POST /v1/revocations` needs no API key. The revoker signs the request with its own key, and HelixID accepts it from the credential's direct issuer, any issuer above it in its chain, or the issuer of the chain's first service visa — never from the credential's subject. A self-hosted server also accepts `{credentialId, revoker}` with the admin key, signing as a revoker whose key it holds.
 
-On a self-hosted server the other routes need the `x-admin-api-key` header. On the hosted service an account revokes its own agents' credentials from the console. Revoking one attestation never revokes the agent.
+On a self-hosted server the other routes need the `x-admin-api-key` header. On the hosted service an account revokes its own agents' credentials from the console. Revoking one base visa never revokes the agent.
 
 Through the CLI, for an issuer that hosts its own status-list file:
 
@@ -96,15 +96,15 @@ HelixID also announces each revocation, so a verifier can drop its cached copy a
 | Get the current bits to sign (an issuer that holds its own key) | `GET /v1/status-list/:listId/unsigned` |
 | Put back the list its issuer signed | `PUT /v1/status-list/:listId` — accepted only with the stored bits and a proof by the issuer's key |
 | Create a list | `POST /v1/status-list` — requires `x-admin-api-key` |
-| Claim an entry on your own list, for a link you sign | `POST /v1/status-list/entries` with a request the agent signs |
-| Hand HelixID the copy of a link you signed | `POST /v1/status-list/links` with a request the agent signs |
+| Claim an entry on your own list, for a service visa you sign | `POST /v1/status-list/entries` with a request the agent signs |
+| Hand HelixID the copy of a service visa you signed | `POST /v1/status-list/links` with a request the agent signs |
 | Create a signed list file yourself | `helix status-list create --length <bits> --output <path> --base-url <url> --wallet <path>` |
 
 A list served by HelixID holds 131,072 entries, is valid for an hour (`STATUS_LIST_TTL_SECONDS`, default `3600`) and is signed again five minutes before it ends.
 
 `helix did create --method web` creates the issuer's initial status list file by default. Pass `--no-status-list` to skip it.
 
-Each link of a [grant](./delegation.md) gets its own status entry when it is issued, so each can be revoked individually.
+Each service visa in a [delegation chain](./delegation.md) gets its own status entry when it is issued, so each can be revoked individually.
 
 ## Cache staleness is the real operational parameter
 
@@ -123,9 +123,9 @@ A long status-list TTL means a revoked agent keeps working until the cached copy
 
 ## What revocation does not cover
 
-- **Expiry is separate.** A credential past `validUntil` is rejected regardless of its status bit. Attestations and links always carry a `validUntil`.
-- **Revoking a parent revokes the branch.** Revoking a link of a [grant](./delegation.md) revokes every link below it. `POST /v1/vcs/:vcId/revoke` does not cascade.
-- **Revoking a grant does not revoke the agent.** The agent's attestations and its grants at other services are untouched.
+- **Expiry is separate.** A credential past `validUntil` is rejected regardless of its status bit. Base visas and service visas always carry a `validUntil`.
+- **Revoking a parent revokes the branch.** Revoking a service visa in a [delegation chain](./delegation.md) revokes every service visa below it. `POST /v1/vcs/:vcId/revoke` does not cascade.
+- **Revoking a service visa does not revoke the agent.** The agent's base visas and its service visas at other services are untouched.
 
 ## Seeing it run
 

@@ -65,7 +65,7 @@ The key is generated on this host. Only its public half and a proof of possessio
 | File | What it is |
 | --- | --- |
 | `did.json` | The agent's DID document |
-| `card.json` | The agent's Entity Card, with its capability attestations |
+| `card.json` | The agent's Entity Card, with its base visas (capability attestations, `CapabilityAttestationCredential`) |
 | `signing-key.env` | The private key, readable by its owner only (mode 0600). It sets `HELIX_AGENT_DID` and `HELIX_SIGNING_KEY` (or the name `--env-var` gives). |
 | `helix-agent.json` | A summary of the enrolled agent |
 
@@ -131,7 +131,7 @@ helix revoke --vc-id <vcId> --status-list ./status-list.json --wallet ./issuer.e
 Verifiers see the revocation the next time they fetch the status list from your server.
 
 :::note[File-based issuance and a running HelixID API]
-`helix vc issue` and `helix revoke` work on local files with the issuer wallet's own key; they do not call a HelixID API. An agent created through the API or the console gets its capability attestations there, published on its Entity Card; it is revoked through the API (`POST /v1/agents/:did/revoke`) or the console, not with this command.
+`helix vc issue` and `helix revoke` work on local files with the issuer wallet's own key; they do not call a HelixID API. An agent created through the API or the console gets its base visas there, published on its Entity Card; it is revoked through the API (`POST /v1/agents/:did/revoke`) or the console, not with this command.
 :::
 
 :::caution[The issuer wallet is the trust anchor]

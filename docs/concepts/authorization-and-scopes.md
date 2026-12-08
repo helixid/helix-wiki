@@ -20,21 +20,21 @@ A caller's **effective scopes** are an intersection of three sets:
 
 | Set | Where it comes from |
 | --- | --- |
-| The agent's verified attestations | One `CapabilityAttestationCredential` per scope, on the agent's Entity Card, signed by its account |
-| The allowed action of the grant's last link | The grant the agent carries with the request |
+| The agent's verified base visas | One base visa (a capability attestation, `CapabilityAttestationCredential`) per scope, on the agent's Entity Card, signed by its account |
+| The allowed action of the last service visa (a grant, `DelegationCredential`) in the chain | The chain of service visas the agent carries with the request |
 | The service's catalog | The scopes the service names on its tools (the gate passes every scope in `toolScopes`) |
 
-An agent is allowed a scope only when all three allow it. A grant cannot add a scope the agent is not attested for, and neither can add a scope the service does not offer. When an agent started the chain with a hand-off, the result is also cut to the scopes that starting agent holds.
+An agent is allowed a scope only when all three allow it. A service visa cannot add a scope the agent has no base visa for, and neither can add a scope the service does not offer. When an agent started the chain with a hand-off, the result is also cut to the scopes that starting agent holds.
 
-HelixID applies the same rule before a user is ever asked: a consent request for a scope the agent holds no active attestation for is refused with `403 CONSENT_GRANT_SCOPE_NOT_ALLOWED`.
+HelixID applies the same rule before a user is ever asked: a consent request for a scope the agent holds no active base visa for is refused with `403 CONSENT_GRANT_SCOPE_NOT_ALLOWED`.
 
-### Acting without a grant
+### Acting without a service visa
 
-An agent can call a service on its own attestations, with no grant. This is **own authority**. Its effective scopes are then its attestations that are in the service's catalog.
+An agent can call a service on its own base visas, with no service visa. This is **own authority**. Its effective scopes are then its base visas that are in the service's catalog.
 
 Own authority applies only when the call carries no chain, its proof verified, and the agent's card names no `responsibleParty`. `createLocalVerifier` in `@helixid/mcp-middleware` allows it by default (`allowOwnAuthority: true`), and so does `LocalVerifierOptions` in `helix_mcp_middleware` (`allow_own_authority=True`). Pass `false` to turn it off. The lower-level verifier in `@helixid/sdk-js` (`kyaos.verifier.verify`) and in the Python SDK has it off unless asked.
 
-A tool that needs the user's consent sets `requireDelegation` (Python `require_delegation`). Own authority does not count for that tool: a call without a grant is answered with `needs_authorization` when the gate has that layer configured, and with `403 INSUFFICIENT_SCOPE` otherwise.
+A tool that needs the user's consent sets `requireDelegation` (Python `require_delegation`). Own authority does not count for that tool: a call without a service visa is answered with `needs_authorization` when the gate has that layer configured, and with `403 INSUFFICIENT_SCOPE` otherwise.
 
 ## Per-tool scopes
 
@@ -80,13 +80,13 @@ The framework adapters add a convenience on the agent side: a filter that drops 
 
 ## When the agent is not yet authorized
 
-An agent that has a DID but no grant for a tool still sends a signed request proof. When the gate is set up with `createNeedsAuthorization`, it answers `needs_authorization` with:
+An agent that has a passport (its DID) but no service visa for a tool still sends a signed request proof. When the gate is set up with `createNeedsAuthorization`, it answers `needs_authorization` with:
 
 - `authorizationUrl` — a link to the service's own login or consent page (with `createServiceLoginConsent`, the service signs its user in there and then sends them to HelixID's consent page);
 - `resumeToken` — single use, bound to the agent, the tool and the scopes, valid for 600 seconds by default;
 - `scopes`, `expiresAt` and a `message`.
 
-The user approves, and the agent retries with the resume token and the new grant. With the KYA-OS runtime (`createKyaOs`) the challenge comes back as a signed tool result (HTTP `200`); without it, as HTTP `403`. See [the consent flow](./two-issuer-model.md#the-consent-flow).
+The user approves, and the agent retries with the resume token and the new service visa. With the KYA-OS runtime (`createKyaOs`) the challenge comes back as a signed tool result (HTTP `200`); without it, as HTTP `403`. See [the consent flow](./two-issuer-model.md#the-consent-flow).
 
 A `401` is only for a caller with no credential at all (`PROOF_MISSING`) or with a proof that does not verify (`PROOF_INVALID`). A verified caller whose scopes do not cover the tool gets `403`.
 
@@ -104,7 +104,7 @@ The verifier keeps seen nonces in memory by default, which covers one process. A
 
 ## Service binding
 
-A request proof is bound to one service through its audience, the service's DID. The verifier refuses a proof whose audience is not its own DID (`audience_mismatch`), so a proof signed for one service is not accepted by another. A grant is bound the same way: it names the service it is for.
+A request proof is bound to one service through its audience, the service's DID. The verifier refuses a proof whose audience is not its own DID (`audience_mismatch`), so a proof signed for one service is not accepted by another. A service visa is bound the same way: it names the service it is for.
 
 ## Policy engines
 

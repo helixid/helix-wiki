@@ -32,7 +32,7 @@ Types: `HelixIDToolWrapperOptions` (alias `LangChainMiddlewareOptions`), `Reques
 | --- | --- | --- |
 | `signer` | Yes | The agent's signer (`kyaos.Signer`): `HelixCustodialSigner` for a Helix-held key, `EnvSigner` for the agent's own key. |
 | `audience` | Yes | The DID of the service the tool calls. The proof is valid at that service only. |
-| `chain` | No | The grant the agent acts under: the delegation chain, root to leaf, or a function (sync or async) returning the current one. Read at every call. Leave it out when the agent acts on its own attestations. |
+| `chain` | No | The service visas (grants, `DelegationCredential`) the agent acts under: the delegation chain, root to leaf, or a function (sync or async) returning the current one. Read at every call. Leave it out when the agent acts on its own base visas (capability attestations). |
 | `cnfJkt` | No | The RFC 7638 thumbprint of the key an OAuth access token is bound to, carried as `cnf.jkt`. |
 
 Under the hood each call is `kyaos.withRequestProof(call, signer, { audience, chain, cnfJkt })` from [`@helixid/sdk-js`](./sdk-js.md#the-request-proof). No headers are added.

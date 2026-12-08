@@ -56,11 +56,11 @@ All of these are static documents. None is a question about your request.
 
 | Read | What it fetches | Nature |
 | --- | --- | --- |
-| **DID resolution** | The DID document of the calling agent and of each signer it needs: the issuers of the agent's attestations and each agent along a grant's chain. A `did:key` (such as a user's consent key) is read from the DID itself, with nothing fetched. | Public keys. The same document every time until a key changes. |
-| **Entity Card** | The calling agent's `card.json`, found through the `KyaOsEntityCard` entry in its DID document; for a chain, also the card of each agent that signed a link | The agent's capability attestations, one per scope. |
+| **DID resolution** | The DID document of the calling agent and of each signer it needs: the issuers of the agent's base visas (capability attestations, `CapabilityAttestationCredential`) and each agent along its chain of service visas (grants, `DelegationCredential`). A `did:key` (such as a user's consent key) is read from the DID itself, with nothing fetched. | Public keys. The same document every time until a key changes. |
+| **Entity Card** | The calling agent's `card.json`, found through the `KyaOsEntityCard` entry in its DID document; for a chain, also the card of each agent that signed a service visa | The agent's base visas, one per scope. |
 | **Revocation** | The status list of each credential's issuer — one bit per credential | One bitstring covers many credentials. A shared static file, not a per-credential lookup. |
 
-Everything else — the proof's signature, its audience, the request hash, the nonce, the grant's chain, the depth limits and the scope intersection — is computed from data already inside the request and those documents.
+Everything else — the proof's signature, its audience, the request hash, the nonce, the chain of service visas, the depth limits and the scope intersection — is computed from data already inside the request and those documents.
 
 What the gate's verifier keeps between calls, by default:
 

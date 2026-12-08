@@ -138,7 +138,7 @@ Returns `did`, `publicKey` and `credentials` (`id`, `scopes`, `expires` for each
 
 ## What it does not do
 
-These tools work on local files with an issuer wallet's own key. They do not call a HelixID API, so they do not create agents, sign request proofs, or issue grants. For those see [`@helixid/sdk-js`](./sdk-js.md) and, for onboarding an agent that holds its own key, [`helix init`](./cli.md#onboarding-an-agent-that-holds-its-own-key). There is no MCP tool for agent onboarding.
+These tools work on local files with an issuer wallet's own key. They do not call a HelixID API, so they do not create agents, sign request proofs, or issue service visas (grants, `DelegationCredential`). For those see [`@helixid/sdk-js`](./sdk-js.md) and, for onboarding an agent that holds its own key, [`helix init`](./cli.md#onboarding-an-agent-that-holds-its-own-key). There is no MCP tool for agent onboarding.
 
 :::caution[An MCP client that can call these tools can sign as your issuer]
 Whoever drives this server can issue and revoke credentials with the wallet it is pointed at. Run it only for MCP clients you would hand the CLI and the passphrase to, and keep the wallet file where the [Security Model](../security/security-model.md) says a trust anchor belongs.

@@ -47,7 +47,7 @@ order-management MCP server on http://localhost:3700/mcp
 ```
 
 Demo mode (`DEMO_MODE=1`, which the `demo` script sets) accepts fixed bearer tokens. `demo-reader` holds `orders:read`;
-`demo-admin` holds `orders:read` and `orders:admin`. `demo-agent` and `demo-agent-2` stand for agents with a DID and
+`demo-admin` holds `orders:read` and `orders:admin`. `demo-agent` and `demo-agent-2` stand for agents with a passport (a DID) and
 `orders:read` only, for trying the `needs_authorization` flow. Demo mode only starts on a loopback `HOST`, and not
 together with `OAUTH_ISSUER` or `OAUTH_ISSUERS`.
 
@@ -121,10 +121,10 @@ SERVICE_DID=did:web:orders.example pnpm --filter @helixid/example-mcp-order-mana
 ```
 
 - **HelixID agents.** Set `SERVICE_DID` to the server's DID. Every tool call that carries an agent's request proof is
-  then verified in the server's own process: the proof, the agent's capability attestations, its chain and their
-  revocation status. The HelixID API is not asked per call. Every tool demands level `L3` by default;
-  `KYAOS_MINIMUM_LEVEL` and `KYAOS_TOOL_LEVELS` (`lookup_order=L2`) change that. `KYAOS_TRUSTED_ISSUERS` (default
-  `*`), `KYAOS_TRUSTED_ROOTS` and `KYAOS_MAX_CHAIN_LENGTH` (default 10) tune the verifier.
+  then verified in the server's own process: the proof, the agent's base visas (capability attestations,
+  `CapabilityAttestationCredential`), its chain and their revocation status. The HelixID API is not asked per call.
+  Every tool demands level `L3` by default; `KYAOS_MINIMUM_LEVEL` and `KYAOS_TOOL_LEVELS` (`lookup_order=L2`) change
+  that. `KYAOS_TRUSTED_ISSUERS` (default `*`), `KYAOS_TRUSTED_ROOTS` and `KYAOS_MAX_CHAIN_LENGTH` (default 10) tune the verifier.
 - **The audit log.** Set `HELIX_API_KEY` to the service's API key, together with `SERVICE_DID`: the sample refuses to
   start with the key alone. Audit goes to `https://api.helixid.dev`, and also to `HELIX_API_URL` when that is a
   different address. For a local run set `DEFAULT_HELIX_API_URL` to your local server, so nothing is sent to the hosted

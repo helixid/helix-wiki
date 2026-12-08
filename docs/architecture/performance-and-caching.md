@@ -22,12 +22,12 @@ A service verifies each call in its own process, inside the gate. There is no ca
 | Check the nonce against the replay store | Inside the service | Only if the store is shared (Redis or DynamoDB). The default is in memory. |
 | Resolve the agent's DID document | Inside the service | One HTTPS GET for `did:web`, on every resolution: the default resolver keeps no copy. `did:key` resolves from the DID itself. |
 | Read the agent's Entity Card | Inside the service | One HTTPS GET, not cached by default. |
-| Check the capability attestations, and each link of a grant | Inside the service | No, beyond resolving each signer's DID document. |
+| Check the base visas (capability attestations), and each service visa (grant, `DelegationCredential`) in the chain | Inside the service | No, beyond resolving each signer's DID document. |
 | Check revocation | Inside the service | One HTTPS GET per status list read, unless the status cache holds it. |
 
 Every fetch goes through the verifier's resolution fetch: HTTPS only, public addresses only, redirects only to the same origin, a 5-second timeout and a 1 MiB size limit.
 
-This page does not publish millisecond figures. The numbers depend on where the service sits relative to the documents it reads, and on how long the grant's chain is. Measure in your own deployment.
+This page does not publish millisecond figures. The numbers depend on where the service sits relative to the documents it reads, and on how long the chain of service visas is. Measure in your own deployment.
 
 An agent with a Helix-held key adds one call of its own before the request: it asks HelixID to sign the proof. An agent that holds its own key signs locally.
 
@@ -41,7 +41,7 @@ Nothing in verification asks the *issuer* to vouch for this specific request. Th
 
 Not on a single internal call. A cached OAuth token is checked in process with no reads at all. For internal APIs inside one trust domain, OAuth is the simpler and faster choice.
 
-The case for HelixID is **delegation chains and cross-organization calls**. The request carries its whole chain, so the service checks every link itself, without asking any delegating agent or issuer to approve the request. What grows with the chain is signature checks and DID lookups, not calls to an OAuth server. See [Comparisons](../comparisons/why-not-just-use.md).
+The case for HelixID is **delegation chains and cross-organization calls**. The request carries its whole chain, so the service checks every service visa itself, without asking any delegating agent or issuer to approve the request. What grows with the chain is signature checks and DID lookups, not calls to an OAuth server. See [Comparisons](../comparisons/why-not-just-use.md).
 
 ## Caching architecture
 

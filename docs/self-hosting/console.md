@@ -113,16 +113,16 @@ The Console has a login page and three screens. Its reach is bounded by the admi
 | Route | Screen | What it does |
 | --- | --- | --- |
 | `/login` | Operator sign in | The access gate. Any other route redirects here until you sign in |
-| `/agents` | Agents | The default screen. One card per agent that holds a base visa, built from `GET /v1/vcs`: name, DID, scopes, status, delegation |
+| `/agents` | Agents | The default screen. One card per agent that holds a base visa (a capability attestation, `CapabilityAttestationCredential`), built from `GET /v1/vcs`: name, DID, scopes, status, delegation |
 | `/enroll` | Enroll an agent | Creates an agent and shows the `helix init` command for it |
 | `/audit` | Audit & Governance | The audit log from `GET /v1/audit-log`, newest first, 50 entries at a time with **Load more** |
 
-The Console uses the same words as the hosted console for what it shows: an agent's DID is its **Agent passport**, and each capability attestation is a **Base visa**.
+The Console uses the same labels as the hosted console: **Agent passport** for an agent's passport (its DID), and **Base visa** for each base visa.
 
 **Agents.** Click a card to open the agent's passport: its DID, its active base visas, and its credentials. An agent with no name on its credentials is named from its custody record (`GET /v1/agents/:did/custody`). There are two ways to revoke:
 
 - **Revoke** on one credential calls `POST /v1/vcs/:vcId/revoke`. It revokes that credential only, never the agent.
-- **Revoke agent** calls `POST /v1/agents/:did/revoke`, after asking you to confirm. Every base visa the agent holds is revoked, so is every delegation link it passed on, with every link below them, and the server stops serving its DID document and card. It cannot be undone. It works only for an agent created on this server.
+- **Revoke agent** calls `POST /v1/agents/:did/revoke`, after asking you to confirm. Every base visa the agent holds is revoked, so is every service visa (a delegation link, `DelegationCredential`) it passed on, with every service visa below them, and the server stops serving its DID document and card. It cannot be undone. It works only for an agent created on this server.
 
 An agent shows as revoked once its DID is deactivated (`GET /v1/dids/:did` answers `410`), not because one of its base visas was revoked.
 
@@ -130,7 +130,7 @@ An agent shows as revoked once its DID is deactivated (`GET /v1/dids/:did` answe
 
 The Console then shows the agent's DID, the enrollment token (shown once, with its expiry), and the command to run on the agent's host, for Node.js (`npx @helixid/cli init --token … --out ./helix-agent --api-url …`) and for Python (`helix init …`, after `pip install helixid-sdk-py`). `helix init` generates the key there; it never reaches the Console or the server. It writes `did.json`, `card.json` and `signing-key.env`, which holds `HELIX_AGENT_DID` and `HELIX_SIGNING_KEY`. The agent is active as soon as `helix init` finishes.
 
-The delegation depth limit is written into every base visa the agent gets. The server checks it on links it signs or keeps a copy of, and a verifier checks it on every link an agent signed.
+The delegation depth limit is written into every base visa the agent gets. The server checks it on service visas it signs or keeps a copy of, and a verifier checks it on every service visa an agent signed.
 
 The scope field suggests a few common scopes, but scopes are free-text and you can type your own.
 

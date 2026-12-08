@@ -66,7 +66,7 @@ The decision log is **append-only**. Add entries; never edit or delete existing 
 Two claims in this project have already been through a correctness pass and must not be reverted to their earlier, looser forms:
 
 - Verification is **not** "offline" unqualified. The claim is *no synchronous call to the issuer to authorize this specific request*. See [What "Offline Verification" Actually Means](../concepts/offline-verification.md).
-- An agent's authority does **not** come from one issuer. Its credentials say what it may do at most; a grant says what it may do at one service, and for whom. See [Who Issues What](../concepts/two-issuer-model.md).
+- An agent's authority does **not** come from one issuer. Its credentials say what it may do at most; a service visa (a grant, `DelegationCredential`) says what it may do at one service, and for whom. See [Who Issues What](../concepts/two-issuer-model.md).
 
 Any copy that says "offline" without the qualifier, or that describes a single issuer, should be corrected on sight.
 :::

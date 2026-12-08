@@ -31,7 +31,7 @@ This breaks in predictable ways:
 - **No revocation that works.** Revoking a compromised agent means rotating keys across every service it touched.
 - **No audit trail.** "Who authorized this agent to do that?" is answered by grepping logs, not cryptographic proof.
 
-A static key cannot say which agent is holding it, who allowed it, or what it is meant to do. HelixID gives every agent a DID instead: a portable, verifiable, revocable identity that works across organizational boundaries without the two sides building an integration first.
+A static key cannot say which agent is holding it, who allowed it, or what it is meant to do. HelixID gives every agent a passport (its DID) instead: a portable, verifiable, revocable identity that works across organizational boundaries without the two sides building an integration first.
 
 ## How It Works
 
@@ -39,19 +39,19 @@ In one sentence: **an agent signs every request with its own key, the service it
 
 | | What it is | Says |
 | --- | --- | --- |
-| **DID** | The agent's identifier, with its public key in a DID document | Who the agent is, and which domain and account stand behind it |
-| **Agent credentials** | One capability attestation (`CapabilityAttestationCredential`) per scope, signed by the agent's account and listed on its Entity Card (`card.json`) | What the agent may do at most, and how far it may pass that on (`maxDelegationDepth`, 0–5) |
-| **Grant** | A signed delegation link for one service: signed by a user on Helix's consent page, or handed on by another agent | What the agent may do at that service, and for whom |
+| **Passport** | The agent's DID: its identifier, with its public key in a DID document | Who the agent is, and which domain and account stand behind it |
+| **Base visas** | One base visa (a capability attestation, `CapabilityAttestationCredential`) per scope, signed by the agent's account and listed on its Entity Card (`card.json`) | What the agent may do at most, and how far it may pass that on (`maxDelegationDepth`, 0–5) |
+| **Service visa** | A grant (`DelegationCredential`) for one service: signed by a user on Helix's consent page, or handed on by another agent | What the agent may do at that service, and for whom |
 | **Request proof** | A signature over one request, made with the agent's key | That this request really comes from that agent, for this service, right now |
 
-An agent has no separate identity credential: it is its DID, its capability attestations and the grants given to it. A grant can never widen what the agent's attestations allow, and the agent can never act for a user beyond what that user approved.
+An agent has no separate identity credential: it is its passport, its base visas and the service visas given to it. A service visa can never widen what the agent's base visas allow, and the agent can never act for a user beyond what that user approved.
 
 | Step | What happens |
 | --- | --- |
-| **1. Identity** | The agent is created. It gets a DID, a key, and one capability attestation per scope. Its Entity Card lists them and is reachable from its DID document. |
-| **2. Grant** | When the agent is to act for a user, the service signs the user in and sends them to Helix's consent page. The user picks how long to allow, can untick scopes, and signs one grant for that agent at that service with their own key. |
+| **1. Identity** | The agent is created. It gets a passport (a DID and a key) and one base visa per scope. Its Entity Card lists them and is reachable from its DID document. |
+| **2. Service visa** | When the agent is to act for a user, the service signs the user in and sends them to Helix's consent page. The user picks how long to allow, can untick scopes, and signs one service visa for that agent at that service with their own key. |
 | **3. Sign** | For each call, the agent signs a request proof. The proof is bound to that one request body and that one service, carries a nonce, and lives 60 seconds at most. |
-| **4. Check** | The service verifies the proof in its own process. It resolves the agent's DID document and card, and checks the proof, the credentials, the grant and revocation status. The HelixID API is not asked per call. |
+| **4. Check** | The service verifies the proof in its own process. It resolves the agent's DID document and card, and checks the proof, the credentials, the service visa and revocation status. The HelixID API is not asked per call. |
 | **5. Act and record** | Allowed → the tool runs. Denied → an error, and the action never happens. Either way it is written to the audit log. |
 
 Step 4 is what makes this work across organizations that have no prior integration with each other. It is also the claim most worth stating precisely — see [What "Offline Verification" Actually Means](../concepts/offline-verification.md).
@@ -64,8 +64,8 @@ HelixID is a **5-layer trust stack** for AI agents, not just an identity library
 
 | Layer | What It Does | How |
 | --- | --- | --- |
-| **1. Identity** | Every agent gets a DID (Decentralized Identifier) bound to a cryptographic keypair | W3C DID (`did:web`) |
-| **2. Authority** | Scoped credentials and grants that prove what an agent is allowed to do | W3C Verifiable Credentials with delegation chains |
+| **1. Identity** | Every agent gets a passport: a DID (Decentralized Identifier) bound to a cryptographic keypair | W3C DID (`did:web`) |
+| **2. Authority** | Base visas and service visas that prove what an agent is allowed to do | W3C Verifiable Credentials with delegation chains |
 | **3. Enforcement** | Runtime verification and authorization checks at execution boundaries | The MCP gate, verifying each request in-process |
 | **4. Audit** | A record of issuance, consent, verification, authorization and action | The gate sends audit events by itself |
 | **5. Revocation** | Revocation read as a signed, cacheable list — no per-credential call to the issuer | W3C Bitstring Status List |
@@ -78,10 +78,10 @@ HelixID is built around four actors.
 
 | Role | Who | What they do |
 | --- | --- | --- |
-| **Account owner** | The team building the AI product | Creates agents and services, signs their capability attestations (one per scope), revokes them |
-| **AI Agent** | The autonomous software process | Signs a request proof for each call, and carries a grant when it acts for a user |
+| **Account owner** | The team building the AI product | Creates agents and services, signs their base visas (one per scope), revokes them |
+| **AI Agent** | The autonomous software process | Signs a request proof for each call, and carries a service visa when it acts for a user |
 | **Service Provider** | The API or MCP server the agent calls | Verifies each call, checks scopes, sends its users to Helix's consent page when a tool needs consent |
-| **User** | The person an agent acts for | Approves a grant on Helix's consent page, and can withdraw it |
+| **User** | The person an agent acts for | Approves a service visa on Helix's consent page, and can withdraw it |
 
 ### Account owner
 
@@ -90,7 +90,9 @@ The account owner creates agents in the console ([app.helixid.dev](https://app.h
 - **Helix-held key with Helix hosting.** The default on the hosted service. HelixID keeps the key and signs when the agent asks. HelixID also serves the agent's DID document and Entity Card.
 - **Own key.** The agent holds its private key, and HelixID only sees the public key. The DID document and card are served by HelixID or from the owner's own domain. This is the conformant choice, and the only one a self-hosted (open-source) server offers.
 
-See [Installation & Modes](./installation-and-modes.md#choosing-key-custody). In the console, the agent's DID is shown as its *passport*, a capability attestation as a *base visa*, and a grant as a *service visa*.
+See [Installation & Modes](./installation-and-modes.md#choosing-key-custody).
+
+This wiki uses the console's words: the agent's DID is its *passport*, a capability attestation is a *base visa*, and a grant is a *service visa*. The full definitions are in [Agent Credentials](../concepts/verifiable-credentials.md).
 
 ### AI Agent
 
@@ -137,7 +139,7 @@ request = kyaos.with_request_proof(
 </TabItem>
 </Tabs>
 
-An agent that holds its own key builds the signer with `EnvSigner` instead, which reads `HELIX_AGENT_DID` and `HELIX_SIGNING_KEY`. Nothing else changes. To act for a user, the agent sends the call through `kyaos.consent.callWithConsent` (`call_with_consent` in Python): it runs the consent loop and carries the grant. See [Acting for a user](./installation-and-modes.md#acting-for-a-user).
+An agent that holds its own key builds the signer with `EnvSigner` instead, which reads `HELIX_AGENT_DID` and `HELIX_SIGNING_KEY`. Nothing else changes. To act for a user, the agent sends the call through `kyaos.consent.callWithConsent` (`call_with_consent` in Python): it runs the consent loop and carries the service visa. See [Acting for a user](./installation-and-modes.md#acting-for-a-user).
 
 ### Service Provider
 

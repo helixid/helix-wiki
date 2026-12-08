@@ -40,14 +40,14 @@ What the gate does:
 - reads each POST to the MCP path and passes every JSON-RPC request through the check; other methods on that path get 405, a body over `maxBodyBytes` gets 413;
 - lets the open methods through (`initialize`, `notifications/initialized`, `tools/list`), and requires a verified caller for every other;
 - answers a refusal with 401 / 403 / 400 and `WWW-Authenticate`, and 503 with `Retry-After: 5` when an OAuth server is down;
-- answers an agent that has no grant for a tool with `needs_authorization`, when that is configured;
+- answers an agent that has no service visa (a grant, `DelegationCredential`) for a tool with `needs_authorization`, when that is configured;
 - signs its answers, when the KYA-OS runtime (`kyaos`) is set;
 - sends audit by itself;
 - passes every other path to `next()`.
 
 The handler gets `req.helixMcp`: `body`, `call`, `callers`, `authenticatedAgentDid`, `wrapTool(name, handler)` (signs the tool's result when `kyaos` is set) and `handshake(args)`.
 
-The verifier runs in the service's own process. It resolves the agent's DID document and Entity Card, and checks the request proof, the attestations, the grant and revocation status locally. The HelixID API is not asked per call: calls verify with HelixID unreachable. HelixID is contacted only for audit, for consent (`createServiceLoginConsent`) and by the optional revocation-signal client.
+The verifier runs in the service's own process. It resolves the agent's DID document and Entity Card, and checks the request proof, the base visas (capability attestations, `CapabilityAttestationCredential`), the service visas and revocation status locally. The HelixID API is not asked per call: calls verify with HelixID unreachable. HelixID is contacted only for audit, for consent (`createServiceLoginConsent`) and by the optional revocation-signal client.
 
 ### Options
 
@@ -61,9 +61,9 @@ The verifier runs in the service's own process. It resolves the agent's DID docu
 | `openMethods` | `initialize`, `notifications/initialized`, `tools/list` | Methods that need no credential. `[]` opens nothing. |
 | `resourceScopes`, `promptScopes` | deny by default | Scopes for `resources/read`, `resources/subscribe`, `resources/unsubscribe` (by URI) and `prompts/get`. |
 | `minimumLevel` | `'L3'` | The lowest Card level (`L1`, `L2`, `L3`) a call must reach. |
-| `tools` | none | Per-tool settings: `minimumLevel`, and `requireDelegation: true`, which makes that tool need a grant: an agent's own attestations are not enough. |
+| `tools` | none | Per-tool settings: `minimumLevel`, and `requireDelegation: true`, which makes that tool need a service visa: an agent's own base visas are not enough. |
 | `l3MinusSatisfiesL3` | `true` | Whether an `L3-minus` call (a proof with no OAuth token to bind to) meets an `L3` minimum. |
-| `needsAuthorization` | none (plain 403) | Answers a call whose grant is missing or does not cover the tool with `needs_authorization` and a consent link, and verifies the retry that carries the resume token. Built with `createNeedsAuthorization()`. |
+| `needsAuthorization` | none (plain 403) | Answers a call whose service visa is missing or does not cover the tool with `needs_authorization` and a consent link, and verifies the retry that carries the resume token. Built with `createNeedsAuthorization()`. |
 | `oauth` | none | Accept bearer access tokens from one trusted OAuth server, or an array of them (see `OAuthIssuerOptions`). |
 | `validateOAuthToken` | none | `(token) => Promise<AuthResult>`: your own bearer validation, for credentials no standard describes. Use this **or** `oauth`, not both. |
 | `audit` | built in | Left out, the gate builds its own audit with `HELIX_API_KEY` (see [Audit](#audit)). Settings (`{ includeToolNames, delivery, outboxDir, startupCheck }`), an `McpAuditTrail` of your own, or `false`. |
@@ -86,12 +86,12 @@ The same settings go in the gate's `verifier` option or in `createLocalVerifier(
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
-| `serviceDid` | required | This service's DID (must start with `did:`). A request proof must name it as its audience, and a grant must name it as its target. |
+| `serviceDid` | required | This service's DID (must start with `did:`). A request proof must name it as its audience, and a service visa must name it as its target. |
 | `resource` | `serviceDid` | The chain's expected `invocationTarget`. |
 | `resourceOwner`, `trustedRootIssuers` | none | Pin who may start a chain. |
-| `trustedIssuers` | `'*'` | Which attestation issuers are accepted. `'*'` accepts any; a list accepts those DIDs only. |
-| `allowOwnAuthority` | `true` | Whether an agent may call on its own attestations, with no grant: it gets its attested scopes that the service offers, when its card names no `responsibleParty`. A tool that needs the user's consent sets `requireDelegation` instead of turning this off. |
-| `requireLinkOrigin` | `true` | Every link of a chain must carry `onBehalfOf` and `issuerType`. `false` reads chains made before this was required. |
+| `trustedIssuers` | `'*'` | Which issuers of base visas are accepted. `'*'` accepts any; a list accepts those DIDs only. |
+| `allowOwnAuthority` | `true` | Whether an agent may call on its own base visas, with no service visa: it gets the scopes of its base visas that the service offers, when its card names no `responsibleParty`. A tool that needs the user's consent sets `requireDelegation` instead of turning this off. |
+| `requireLinkOrigin` | `true` | Every service visa in a chain must carry `onBehalfOf` and `issuerType`. `false` reads chains made before this was required. |
 | `catalog` | the leaf's scopes (the gate passes its `toolScopes`) | The scopes the service offers. |
 | `maxChainLength` | 10 | Longest chain accepted. |
 | `skewSeconds` | 5 | Clock skew allowed on a proof's window. |
@@ -113,7 +113,7 @@ A cached status read is not fresh, which lowers a call from `L3` to `L2`. Tools 
 
 ## `needs_authorization` and consent
 
-An agent with a DID and a valid proof, but no grant that covers the tool, is not refused with a plain 403 when `needsAuthorization` is set. It gets a challenge:
+An agent with a passport (its DID) and a valid proof, but no service visa that covers the tool, is not refused with a plain 403 when `needsAuthorization` is set. It gets a challenge:
 
 ```json
 { "error": "needs_authorization", "message": "…", "authorizationUrl": "…", "resumeToken": "…",
@@ -125,7 +125,7 @@ An agent with a DID and a valid proof, but no grant that covers the tool, is not
 
 A 401 is only for a caller with no credential (`PROOF_MISSING`) or an invalid proof. A challenge is sent only when the caller is identified and the call names a tool. Each challenge is audited as a denial with reason `needs_authorization`.
 
-The **resume token** is single use, bound to the agent, the tool and the scopes, and lives 600 s by default. The retry carries it as the `_kyaos_resume` argument and the new grant as `_kyaos_delegation`; both are stripped before the tool runs. A refused retry is `ResumeRefusedError` (`RESUME_REFUSED`, 403) with a reason: `resume_token_malformed`, `resume_token_unknown`, `resume_token_agent_mismatch`, `resume_token_tool_mismatch`, `resume_token_scope_mismatch`, `delegation_missing`, `delegation_refused`, `retry_authorizer_missing`. Completing consent never authorizes a call by itself.
+The **resume token** is single use, bound to the agent, the tool and the scopes, and lives 600 s by default. The retry carries it as the `_kyaos_resume` argument and the new service visa as `_kyaos_delegation`; both are stripped before the tool runs. A refused retry is `ResumeRefusedError` (`RESUME_REFUSED`, 403) with a reason: `resume_token_malformed`, `resume_token_unknown`, `resume_token_agent_mismatch`, `resume_token_tool_mismatch`, `resume_token_scope_mismatch`, `delegation_missing`, `delegation_refused`, `retry_authorizer_missing`. Completing consent never authorizes a call by itself.
 
 Consent starts at the service: the link points at the service's own login page, the service signs its user in, and only then sends them to Helix's consent page with a pass it signed. Helix runs no end-user login.
 
@@ -158,7 +158,7 @@ res.redirect(url ?? "/consent/done") // Helix's consent page, or straight back w
 | `createNeedsAuthorization` option | Default |
 | --- | --- |
 | `authorizationUrl` | Required. A URL, or a function of the challenge returning a URL or `{ url, helixConsent }`. |
-| `authorizer` | Refuses every retry. Use `consentRetryAuthorizer(verifier)`, which verifies the grant with live status reads and checks it was given to the token's agent. |
+| `authorizer` | Refuses every retry. Use `consentRetryAuthorizer(verifier)`, which verifies the service visa with live status reads and checks it was given to the token's agent. |
 | `store` | The store `KYAOS_NONCE_STORE` names (see [Stores](#stores)). Await `ready()` at startup with Redis. |
 | `ttlSeconds` | 600. |
 | `message`, `display`, `serviceDid`, `auditSink`, `onAuditError`, `env`, `log`, `now` | — |
@@ -170,9 +170,9 @@ res.redirect(url ?? "/consent/done") // Helix's consent page, or straight back w
 | `startTtlSeconds` | 600. |
 | `display`, `returnUrl`, `fetch`, `now` | — |
 
-It returns `{ authorizationUrl, start(startId, serviceUserId, { returnUrl? }), withdraw(consentId) }`. `start` throws `ConsentStartUnknownError` for an unknown, used or expired start id. On Helix's page the user picks a duration and can untick requested scopes; Helix signs one grant with the user's key.
+It returns `{ authorizationUrl, start(startId, serviceUserId, { returnUrl? }), withdraw(consentId) }`. `start` throws `ConsentStartUnknownError` for an unknown, used or expired start id. On Helix's page the user picks a duration and can untick requested scopes; Helix signs one service visa with the user's key.
 
-If Helix refuses the consent request because of the agent (for example a scope not on its capability attestations), the call gets a 403 `INSUFFICIENT_SCOPE`. If Helix's consent service is unreachable, the call gets 503.
+If Helix refuses the consent request because of the agent (for example a scope not on its base visas), the call gets a 403 `INSUFFICIENT_SCOPE`. If Helix's consent service is unreachable, the call gets 503.
 
 ## Response proofs and `/.well-known/mcp`
 
@@ -257,7 +257,7 @@ The status cache (`RedisStatusCacheStore`), the rotation-sequence store (`RedisR
 | Where | Credential |
 | --- | --- |
 | `params._meta["org.kya-os/request-proof"]` of the MCP request (any transport, including stdio) | A HelixID agent's request proof |
-| `params._meta["org.kya-os/delegation-chain"]` | The chain it acts under, when it acts for someone |
+| `params._meta["org.kya-os/delegation-chain"]` | The chain of service visas it acts under, when it acts for someone |
 | `Authorization: Bearer <token>` | OAuth access token. Sent with a proof, it is the proof's sender constraint, not a second caller. |
 | `KYA-OS-Delegation-*` headers | A call another service forwards (with `inboundDelegation`) |
 
@@ -357,7 +357,7 @@ const requireHelix = helixidMCPMiddleware({
 | `INSUFFICIENT_SCOPE` | The caller lacks a required scope (`ToolScopeError`). | 403 `insufficient_scope`, with `scope="…"` |
 | `TOOL_NOT_PERMITTED` | `toolScopes` is set and the tool is not in it. | 403 `insufficient_scope` |
 | `RESOURCE_NOT_PERMITTED`, `PROMPT_NOT_PERMITTED` | The resource or prompt is not in `resourceScopes` / `promptScopes`. | 403 `insufficient_scope` |
-| `NEEDS_AUTHORIZATION` | No grant covers the tool, without `kyaos` (with `kyaos` it is a 200 tool result). | 403 `needs_authorization` |
+| `NEEDS_AUTHORIZATION` | No service visa covers the tool, without `kyaos` (with `kyaos` it is a 200 tool result). | 403 `needs_authorization` |
 | `RESUME_REFUSED` | A `needs_authorization` retry was refused. | 403 `insufficient_scope` |
 
 Every mapped response carries two challenges in one `WWW-Authenticate` header, `Bearer …` and `KyaOS …`, each with
@@ -365,7 +365,7 @@ Every mapped response carries two challenges in one `WWW-Authenticate` header, `
 (RFC 6750), so a client can ask its OAuth server for them and retry once.
 
 Under `kyaos`, a refusal body also carries the signed `denied` proof at `_meta["org.kya-os/response-proof"]`. An agent
-that has a DID but no grant for the tool is not answered with a plain refusal when `needsAuthorization` is set: it gets
+that has a passport but no service visa for the tool is not answered with a plain refusal when `needsAuthorization` is set: it gets
 [`needs_authorization`](#needs_authorization-and-consent).
 
 Other errors map to `undefined`: handle them as server errors. That includes `AuthorizationServerUnavailableError`,
@@ -381,4 +381,4 @@ unusable. The caller's token was not shown to be bad, so answer 5xx, never 401. 
 | The `client` and `allowSelfSigned` options | `verifier`. Verification runs in-process; no `HelixClient` is needed. |
 | `createHelixAuditSink()`, `createHelixAuditReporter()` (2.0.0) | Nothing. The gate sends audit by itself. |
 | `createHelixConsent()`, `ConsentUserUnknownError` (3.0.0) | `createServiceLoginConsent()`: consent starts at the service's own login. |
-| `hopLifetimeSeconds` (2.0.0) | Nothing. The user picks the duration on the consent page; a grant is never renewed. |
+| `hopLifetimeSeconds` (2.0.0) | Nothing. The user picks the duration on the consent page; a service visa is never renewed. |

@@ -18,8 +18,8 @@ The code repository is the source of truth for threat-model detail. This page co
 
 | Boundary | Guarantee | What breaks without it |
 | --- | --- | --- |
-| **The agent's owner decides its scopes** | Only the owner decides what an agent is attested for and how deep it may delegate. | If agents could set their own scopes, identity and authorization would collapse into self-granted authority. |
-| **Consent belongs to the user** | A user's approval is one grant for one agent at one service, signed with the user's key. Helix never signs the first link of a chain. | Someone else granting consent on the user's behalf, to services they have no relationship with. |
+| **The agent's owner decides its scopes** | Only the owner decides which base visas (capability attestations) an agent holds and how deep it may delegate. | If agents could set their own scopes, identity and authorization would collapse into self-granted authority. |
+| **Consent belongs to the user** | A user's approval is one service visa (a grant, `DelegationCredential`) for one agent at one service, signed with the user's key. Helix never signs the first service visa of a chain. | Someone else giving consent on the user's behalf, to services they have no relationship with. |
 | **The service owns the decision** | Verification returns who is calling and with what scopes. The service's scope map decides whether that is enough for the tool. | A valid credential being treated as permission for anything. |
 | **The issuer is not on the request path** | Verifying an agent from another organization reads its published DID document, Entity Card and status list. It never asks anyone whether to allow the request. | Every cross-organization call depending on the caller's identity provider being up and agreeing. |
 
@@ -31,11 +31,11 @@ The gate verifies each call in the service's own process. The verifier resolves 
 2. **Service binding** — the proof's audience must be this service's DID
 3. **Request binding** — the proof covers this exact request body
 4. **Freshness and replay** — the proof lives 60 seconds at most, and its nonce is accepted once
-5. **The agent's capability attestations** — one per scope, signed by the agent's account
-6. **The grant**, when one is carried — every link's signature, that no link allows more than its parent, that the depth limit holds, and that the chain names this service
-7. **Revocation**, for the attestations and for every link. An unreachable or malformed status list fails closed.
+5. **The agent's base visas** — one per scope, signed by the agent's account
+6. **The chain of service visas**, when one is carried — every service visa's signature, that none allows more than its parent, that the depth limit holds, and that the chain names this service
+7. **Revocation**, for the base visas and for every service visa. An unreachable or malformed status list fails closed.
 
-The effective scopes are the verified attestations ∩ the leaf link's allowed action ∩ the service's catalog.
+The effective scopes are the verified base visas ∩ the leaf service visa's allowed action ∩ the service's catalog.
 
 ## What it leaves to you
 
@@ -44,7 +44,7 @@ These are the service's, because they depend on your deployment and your threat 
 | Your responsibility | What happens if you skip it |
 | --- | --- |
 | **The scope map** | A tool you map to no scope is open to any verified caller. A tool you leave out of the map is refused. |
-| **`requireDelegation` on tools that act for a user** | An agent can call the tool on its own attestations, without the user having been asked. |
+| **`requireDelegation` on tools that act for a user** | An agent can call the tool on its own base visas, without the user having been asked. |
 | **A shared nonce store, with several instances** | The default store is in memory, per process. A proof replayed to a second instance inside its 60 seconds is not recognised there. |
 | **Business policy** | A verified caller with the right scope is still not a business decision. Verified ≠ trusted. |
 | **Transport security** | Serve the MCP endpoint over TLS. |
@@ -74,8 +74,8 @@ The two servers authenticate operators differently.
 
 | Key | Held by | Compromise means |
 | --- | --- | --- |
-| Server signing key (`HELIX_SIGNING_KEY`) | A self-hosted HelixID server | An attacker can sign as that server's issuer: status lists and revocation signals, and capability attestations for every agent whose DID document names that issuer as its controller (every agent, on a server without accounts) |
-| Admin API key (`HELIX_ADMIN_API_KEY`) | Operator tooling on a self-hosted server | An attacker can create agents and services, issue and revoke attestations and credentials, and read the audit log. On `@helixid/core`'s own server, which can hold keys, it can also sign as any agent whose key the server holds |
+| Server signing key (`HELIX_SIGNING_KEY`) | A self-hosted HelixID server | An attacker can sign as that server's issuer: status lists and revocation signals, and base visas for every agent whose DID document names that issuer as its controller (every agent, on a server without accounts) |
+| Admin API key (`HELIX_ADMIN_API_KEY`) | Operator tooling on a self-hosted server | An attacker can create agents and services, issue and revoke base visas and credentials, and read the audit log. On `@helixid/core`'s own server, which can hold keys, it can also sign as any agent whose key the server holds |
 | An agent's API key (hosted) | That agent's process | An attacker can sign as that one agent, and move its key. The key cannot sign for another. |
 | A service's API key (hosted) | That service's process | An attacker can write audit for that one service and, when HelixID holds its key, sign as it: consent requests, consent passes and signed answers. The key cannot sign for another. |
 | Helix-held keys | The HelixID server, encrypted at rest with AES-256-GCM under one key-encryption key (`HELIX_KEY_STORE_KEK`, else `HOSTED_KEY_ENCRYPTION_KEY`) | An attacker holding both the database and that key can sign as every agent and service whose key the server holds, and as every user it keeps a consent key for |
@@ -105,21 +105,21 @@ The project holds a set of non-negotiable axioms. No user story, implementation 
 
 - **A private key is never returned to a caller.** No endpoint discloses key material. With a Helix-held key, the server signs and returns only the signature.
 - **An own key never reaches HelixID.** `helix init` generates the key on the agent's host and sends only the public key. A request that carries private key material is refused.
-- **HelixID does not sign for a revoked agent.** Revoking an agent revokes its capability attestations and every link it issued, and deactivates its DID.
+- **HelixID does not sign for a revoked agent.** Revoking an agent revokes its base visas and every service visa it issued, and deactivates its DID.
 
 ### Proofs and tokens
 
 - **A request proof is short-lived and single-use.** It lives 60 seconds at most, is bound to one request body and one service, and its nonce is accepted once.
-- **Revocation is checked at verification.** A revoked attestation or a revoked link refuses the call. A status list that cannot be read, or that its issuer has not signed, counts as revoked.
+- **Revocation is checked at verification.** A revoked base visa or a revoked service visa refuses the call. A status list that cannot be read, or that its issuer has not signed, counts as revoked.
 - **Enrollment tokens are single-use.** Every token is burned on first use, and a second attempt is rejected.
 
 ### Delegation
 
-- **Delegation never increases authority.** A link may allow only what its parent allows, or less.
-- **Delegation depth is explicit and enforced.** `maxDelegationDepth` is a whole number from 0 to 5 and defaults to `0` — delegation is impossible unless the agent's owner explicitly allows it. Every capability attestation carries it.
-- **Consent never increases authority.** A consent request for a scope the agent holds no capability attestation for is refused (403 `CONSENT_GRANT_SCOPE_NOT_ALLOWED`). A grant is intersected with the agent's own attestations on every call, and is valid only at the service it names.
-- **A consent is never renewed.** One grant per consent, valid exactly as long as the user chose. When it ends, the agent asks again.
-- **A broken parent breaks the chain.** If any link is expired, revoked, tampered with or invalidly signed, the call is refused.
+- **Delegation never increases authority.** A service visa may allow only what its parent allows, or less.
+- **Delegation depth is explicit and enforced.** `maxDelegationDepth` is a whole number from 0 to 5 and defaults to `0` — delegation is impossible unless the agent's owner explicitly allows it. Every base visa carries it.
+- **Consent never increases authority.** A consent request for a scope the agent holds no base visa for is refused (403 `CONSENT_GRANT_SCOPE_NOT_ALLOWED`). A service visa is intersected with the agent's own base visas on every call, and is valid only at the service it names.
+- **A consent is never renewed.** One service visa per consent, valid exactly as long as the user chose. When it ends, the agent asks again.
+- **A broken parent breaks the chain.** If any service visa in the chain is expired, revoked, tampered with or invalidly signed, the call is refused.
 
 ### Operational
 
@@ -143,7 +143,7 @@ Entries are typed KYA-OS audit events. Each has an `eventType`, an `action` (`ca
 | DID created, service endpoint added or removed, DID deactivated | `configuration.changed` | `did` / `created`, `add_service_endpoint`, `remove_service_endpoint`, `deactivated` |
 | Service enrolled | `configuration.changed` | `service` / `enrolled` |
 | Credential issued or renewed | `delegation.issued` | `credential` / `issued`, `renewed` |
-| Credential revoked, and each link below it | `delegation.revoked`, `delegation.cascade_revoked` | |
+| Credential revoked, and each service visa below it | `delegation.revoked`, `delegation.cascade_revoked` | |
 | Consent asked, approved, declined | `consent.requested`, `consent.approved`, `consent.denied` | |
 | Consent withdrawn | `delegation.revoked`, reason `consent_withdrawn` | |
 | Custody chosen, subject activated, agent revoked, key retired or shredded | `configuration.changed` | `custody` / `chosen`, `activated`, `agent_revoked`, `key_retired`, `key_shredded` |

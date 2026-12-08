@@ -18,13 +18,13 @@ The two also coexist on one server: [`@helixid/mcp-middleware`](../integrations/
 
 It does, and inside your own company that is the right tool. Directory-based agent identity works where every check goes back to your own directory.
 
-It does not travel. When your agent calls a partner's API, the partner cannot check your directory, and you would not want every partner to hold an account in it. What an agent needs at that boundary is a DID and a grant: an identity issued once that any service can check from published keys, and a permission for that one service, given by the user it acts for.
+It does not travel. When your agent calls a partner's API, the partner cannot check your directory, and you would not want every partner to hold an account in it. What an agent needs at that boundary is a passport (its DID) and a service visa (a grant, `DelegationCredential`): an identity issued once that any service can check from published keys, and a permission for that one service, given by the user it acts for.
 
-| | Directory identity, OAuth inside one tenant | DID + grant (HelixID) |
+| | Directory identity, OAuth inside one tenant | Passport + service visa (HelixID) |
 | --- | --- | --- |
 | Who can verify it | Services registered with the same identity provider | Any service, from the agent's public DID document and Entity Card |
 | Crossing to another company | Federation set up between the two, per pair | No federation; the service decides which issuers it accepts |
-| Who grants access at the destination | The caller's identity provider, by policy | The user, for that one service, in a grant signed with the user's key |
+| Who gives access at the destination | The caller's identity provider, by policy | The user, for that one service, in a service visa signed with the user's key |
 | Checking a request | Token issued or introspected by the caller's provider | Signature checks against static documents |
 
 ## "OAuth/JWT already does this"
@@ -39,7 +39,7 @@ JWT claims are custom per system — there's no standard way for Service C to ve
 | --- | --- | --- |
 | Simple internal API call, no delegation, cached token | **Use OAuth** — it is faster and simpler | Added complexity for no benefit |
 | Cross-org call with no prior integration | Requires bilateral federation setup | Portable credential, verified from the issuer's static documents |
-| Multi-hop delegation chain | A token exchange with the issuer per hop | One request carries the whole chain; each hop is a signature check |
+| Multi-hop delegation chain | A token exchange with the issuer per hop | One request carries the whole chain; each service visa is a signature check |
 | Revocation | Rotate, or introspect on every call | One bit in a cacheable shared bitstring |
 | Auditability across org boundaries | Separate logs on each side | A signed chain either side can verify |
 

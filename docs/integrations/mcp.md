@@ -38,13 +38,14 @@ To see the gate running before you wire anything, follow the [MCP Quickstart](..
    transport, stdio included. An OAuth client's token is in `Authorization: Bearer <token>`. Tool arguments are never
    read for credentials.
 3. **Authenticate.** A request proof is verified in-process. The verifier resolves the agent's DID document and Entity
-   Card, and checks the proof, the agent's capability attestations, the chain and revocation status. The HelixID API is
-   not asked per call, so calls are decided with it unreachable. A bearer token is validated against the authorization
-   server that issued it: a JWT against that server's JWKS (issuer, audience, expiry, signature), an opaque token by
-   RFC 7662 introspection.
-4. **Work out the scopes.** For an agent: its verified capability attestations ∩ the allowed action of the last hop of
-   its chain ∩ the scopes this server offers. An agent with no chain acts on its own authority: its attested
-   capabilities that this server offers. For an OAuth client: the token's `scope` (or `scp`) claim.
+   Card, and checks the proof, the agent's base visas (capability attestations, `CapabilityAttestationCredential`),
+   the chain and revocation status. The HelixID API is not asked per call, so calls are decided with it unreachable. A
+   bearer token is validated against the authorization server that issued it: a JWT against that server's JWKS (issuer,
+   audience, expiry, signature), an opaque token by RFC 7662 introspection.
+4. **Work out the scopes.** For an agent: its verified base visas ∩ the allowed action of the last service visa (a
+   grant, `DelegationCredential`) in its chain ∩ the scopes this server offers. An agent with no chain acts on its own
+   authority: the capabilities in its base visas that this server offers. For an OAuth client: the token's `scope` (or
+   `scp`) claim.
 5. **Authorize the tool.** A tool not listed in `toolScopes` is **denied by default**, and a listed tool needs every
    scope in its list.
 6. **Check the level.** A HelixID agent's call must reach the tool's minimum [level](#levels), `L3` by default.
@@ -114,9 +115,9 @@ paths go to the next handler. Anything but `POST` on the MCP path gets `405`, an
 default) gets `413`.
 
 `verifier` takes the verifier's settings, as above, or a verifier built with `createLocalVerifier`
-(`create_local_verifier`). Its defaults: every attestation issuer is trusted (`trustedIssuers: '*'`), an agent with no
-chain may act on its own attestations (`allowOwnAuthority: true`), every chain link must name who it acts for
-(`requireLinkOrigin: true`), and a carried chain is at most 10 links (`maxChainLength`). The
+(`create_local_verifier`). Its defaults: every base visa issuer is trusted (`trustedIssuers: '*'`), an agent with no
+chain may act on its own base visas (`allowOwnAuthority: true`), every service visa in a chain must name who it acts
+for (`requireLinkOrigin: true`), and a carried chain is at most 10 service visas (`maxChainLength`). The
 [package reference](../sdk/mcp.md#options) lists every option.
 
 ### Where the gate reads credentials
@@ -124,7 +125,7 @@ chain may act on its own attestations (`allowOwnAuthority: true`), every chain l
 | Caller | Where | Read as |
 | --- | --- | --- |
 | HelixID agent | `params._meta["org.kya-os/request-proof"]` | The request proof. Required for `L3` |
-| HelixID agent acting for someone | `params._meta["org.kya-os/delegation-chain"]` | The chain, root to leaf |
+| HelixID agent acting for someone | `params._meta["org.kya-os/delegation-chain"]` | The chain of service visas, root to leaf |
 | OAuth client | `Authorization: Bearer <token>` | The access token. Any other `Authorization` scheme counts as no credential |
 
 A bearer token sent **with** a request proof is not a second caller. It is the proof's sender constraint: when the
@@ -234,9 +235,9 @@ claims.
 
 | Level | What the call showed |
 | --- | --- |
-| `L1` | Not every capability the agent declares is attested by an issuer this server trusts |
-| `L2` | Every capability is attested, but the call has no verified request proof (a chain sent alone, or a call forwarded by another service), or a revocation status came from the cache |
-| `L3` | Every capability is attested, the request proof was signed with the agent's own key, and every revocation status was read live |
+| `L1` | Not every capability the agent declares has a base visa from an issuer this server trusts |
+| `L2` | Every capability has a base visa, but the call has no verified request proof (a chain sent alone, or a call forwarded by another service), or a revocation status came from the cache |
+| `L3` | Every capability has a base visa, the request proof was signed with the agent's own key, and every revocation status was read live |
 | `L3-minus` | `L3`, but the proof is not tied to an OAuth token's `cnf` key. It counts as `L3` unless `l3MinusSatisfiesL3: false` |
 
 Every tool demands `L3` by default. A tool that demands `L3` reads revocation status live, past the cache. Lower it for
@@ -250,14 +251,14 @@ The level is checked after the scopes. OAuth clients carry no level and are not 
 
 ## Agents that are not yet authorized
 
-An agent can call a tool on its own capability attestations, with no chain. A tool that must have the user's consent
+An agent can call a tool on its own base visas, with no chain. A tool that must have the user's consent
 sets `requireDelegation`, so the agent's own authority no longer counts there:
 
 ```typescript
 tools: { refund_order: { requireDelegation: true } },   // Python: tools={"refund_order": {"require_delegation": True}}
 ```
 
-An agent with a DID but no grant for the tool still sends a signed request proof, and it is not refused with a 401. With
+An agent with a passport (its DID) but no service visa for the tool still sends a signed request proof, and it is not refused with a 401. With
 the `needsAuthorization` option set, the gate answers `needs_authorization`:
 
 ```json
@@ -289,14 +290,14 @@ The link points at the service's own page, never straight at Helix. `createServi
    `loginUrl?start=<id>`.
 2. The service's page signs the user in, however the service does that, then calls `start(startId, userId)`. That creates
    the consent request at Helix and signs a single-use consent pass. The service redirects the user to Helix's consent
-   page with it. If the user already gave this agent a live grant that covers the request, no page is shown.
-3. On Helix's page the user sees the requested scopes as ticked checkboxes, can untick any, and picks how long the grant
-   lasts (5 minutes, 1 hour, 1 day, 7 days, 30 days, or the service's `windowSeconds`, whichever is shorter). Helix runs
-   no login of its own: it opens the page only with the service's pass. The grant is signed with the user's key and is
-   never renewed.
-4. The agent finds the grant and retries the call with the resume token (`_kyaos_resume`) and the grant
-   (`_kyaos_delegation`). `consentRetryAuthorizer` verifies the grant with the local verifier, and the usual scope check
-   runs on what it grants. Finishing consent alone never authorizes a call.
+   page with it. If the user already gave this agent a live service visa that covers the request, no page is shown.
+3. On Helix's page the user sees the requested scopes as ticked checkboxes, can untick any, and picks how long the
+   service visa lasts (5 minutes, 1 hour, 1 day, 7 days, 30 days, or the service's `windowSeconds`, whichever is
+   shorter). Helix runs no login of its own: it opens the page only with the service's pass. The service visa is signed
+   with the user's key and is never renewed.
+4. The agent finds the service visa and retries the call with the resume token (`_kyaos_resume`) and the service visa
+   (`_kyaos_delegation`). `consentRetryAuthorizer` verifies the service visa with the local verifier, and the usual scope
+   check runs on what it allows. Finishing consent alone never authorizes a call.
 
 <Tabs groupId="sdk-language">
 <TabItem value="ts" label="TypeScript">
@@ -398,13 +399,13 @@ app = HelixMcpGate(
   `resume_token_agent_mismatch` or `delegation_refused`.
 - A start id is also single use and lives `startTtlSeconds` (600 s by default). An unknown, used or expired one throws
   `ConsentStartUnknownError`: tell the user to go back to the agent and try again.
-- `consent.withdraw(consentId)` withdraws a user's consent; Helix revokes the grant.
+- `consent.withdraw(consentId)` withdraws a user's consent; Helix revokes the service visa.
 - Every challenge is audited as a denied call with reason `needs_authorization`.
 - `authorizationUrl` may also be any http(s) URL of your own, or a function returning one.
 
 On the agent side, `kyaos.helixTransport(url, { user })` and `kyaos.consent.callWithConsent(call, { forUser, ... })`
 (`helix_transport(url, user=...)` and `call_with_consent(..., for_user=...)` in Python) run this loop: they verify the
-signed challenge, surface the link, and retry with the grant once the user has approved.
+signed challenge, surface the link, and retry with the service visa once the user has approved.
 
 ## Calling a protected tool (HelixID agent)
 

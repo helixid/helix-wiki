@@ -29,7 +29,7 @@ helix_id_crewai_tool(tool, *, signer, audience, chain=None, cnf_jkt=None) -> Bas
 | `tool` | The tool to wrap. The wrapper keeps its `name`, `description` and `args_schema`. |
 | `signer` | The agent's signer: `HelixCustodialSigner` for a Helix-held key, `EnvSigner` for the agent's own key. |
 | `audience` | The DID of the service the tool calls. |
-| `chain` | Optional. The grant the agent acts under: the delegation chain, root to leaf, or a function returning the current one, read at every call. |
+| `chain` | Optional. The service visa (a grant, `DelegationCredential`) the agent acts under: the delegation chain, root to leaf, or a function returning the current one, read at every call. |
 | `cnf_jkt` | Optional. The RFC 7638 thumbprint of the signing key, carried as `cnf.jkt` when the agent also sends an OAuth token bound to that key. |
 
 ```python
@@ -55,7 +55,7 @@ The tool POSTs that request to the service's `/mcp` as a normal MCP JSON-RPC cal
 
 - Each request gets its own proof. It is bound to that request's body and to `audience`, which must be the service's DID. It carries a nonce and lives 60 seconds at most.
 - With a Helix-held key, the default on the hosted service, signing is a call to `POST /v1/agents/{did}/sign`: HelixID keeps the key. With the agent's own key, signing is local.
-- With `chain`, the request also carries the agent's grant. Without it, the agent acts on its own capability attestations.
+- With `chain`, the request also carries the agent's service visa. Without it, the agent acts on its own base visas (capability attestations, `CapabilityAttestationCredential`).
 
 ## Filtering tools by scope
 
@@ -76,7 +76,7 @@ allowed = filter_crewai_tools_by_scope([lookup_order, refund_order], client, age
 Filtering removes tools from the model's choices, so it does not propose a call that is going to be refused.
 
 :::caution
-The filter reads only the first active credential. An agent with several capability attestations (one per scope) may have tools hidden that the service would allow. Check what it keeps for your agent.
+The filter reads only the first active credential. An agent with several base visas (one per scope) may have tools hidden that the service would allow. Check what it keeps for your agent.
 :::
 
 :::note[Filter first, then wrap]
@@ -153,7 +153,7 @@ The gate verifies each request in the service's own process and refuses a call w
 
 ## Acting for a user
 
-Pass `chain` to carry the user's grant with the agent's request:
+Pass `chain` to carry the user's service visa with the agent's request:
 
 ```python
 tool = helix_id_crewai_tool(
@@ -164,4 +164,4 @@ tool = helix_id_crewai_tool(
 )
 ```
 
-The grant comes from the user's consent. A call to a tool that needs it, made without it, is answered `needs_authorization` with a link to the service's own consent page, which signs the user in and sends them on to Helix's consent page. See [Agents that are not yet authorized](./mcp.md#agents-that-are-not-yet-authorized) and [Who Issues What](../concepts/two-issuer-model.md#the-consent-flow).
+The service visa comes from the user's consent. A call to a tool that needs it, made without it, is answered `needs_authorization` with a link to the service's own consent page, which signs the user in and sends them on to Helix's consent page. See [Agents that are not yet authorized](./mcp.md#agents-that-are-not-yet-authorized) and [Who Issues What](../concepts/two-issuer-model.md#the-consent-flow).

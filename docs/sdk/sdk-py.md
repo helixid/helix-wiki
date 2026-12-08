@@ -43,7 +43,7 @@ The Python SDK has no connections client. Linking a user's upstream account (Git
 
 ## The model: the agent signs each request
 
-An agent is its DID, its capability attestations (one per scope, signed by the agent's account, the controller named in its DID document) and the grants given to it. There is no identity credential. The attestations are published on the agent's Entity Card (`card.json`), which its DID document points to. The agent does not send them.
+An agent is its passport (its DID), its base visas (capability attestations, `CapabilityAttestationCredential`: one per scope, signed by the agent's account, the controller named in its DID document) and the service visas (grants, `DelegationCredential`) given to it. There is no identity credential. The base visas are published on the agent's Entity Card (`card.json`), which its DID document points to. The agent does not send them.
 
 For each call, the agent signs a **request proof** with its key and puts it in the MCP request's `_meta["org.kya-os/request-proof"]`. When it acts for a user or another agent, the delegation chain rides in `_meta["org.kya-os/delegation-chain"]`. The service verifies both in its own process and reads the agent's card itself.
 
@@ -134,7 +134,7 @@ requests.post(
 | Argument | Purpose |
 | --- | --- |
 | `audience` | The service's DID. Required. The proof is valid at that service only. |
-| `chain` | The grant the agent acts under: the delegation chain, root to leaf, at most 10 links. Leave it out when the agent acts on its own attestations. |
+| `chain` | The service visas the agent acts under: the delegation chain, root to leaf, at most 10 service visas. Leave it out when the agent acts on its own base visas. |
 | `cnf_jkt` | The RFC 7638 thumbprint of the key an access token is bound to. |
 | `ttl_seconds` | 1 to 60. Default 60. |
 
@@ -157,13 +157,13 @@ async with Client(helix_transport("https://orders.example/mcp", user="ada")) as 
 - **Signer.** Default from the environment: `HELIX_SIGNING_KEY` set → `EnvSigner.from_env()`; else `HELIX_API_KEY` set → `HelixCustodialSigner()`; else it raises.
 - **Service DID.** Read from the service's `/.well-known/mcp`. Pass `service_did` to skip that.
 - **Signed answers.** When the service says it signs its answers, an answer whose signature does not hold is a JSON-RPC error (code `-32603`). `require_signed_answers` overrides.
-- **Consent.** The call returns a normal tool result asking the user to open the link and approve, then ask again. The next call carries the grant. The user label option is `user` (passed on as `call_with_consent(user=...)`); without one, a service that asks for consent makes the call fail with `for_user_required`.
+- **Consent.** The call returns a normal tool result asking the user to open the link and approve, then ask again. The next call carries the service visa. The user label option is `user` (passed on as `call_with_consent(user=...)`); without one, a service that asks for consent makes the call fail with `for_user_required`.
 
 Other options: `grants`, `on_authorization_required`, `resolve_did`, `env`, `headers`, `http`, `on_error`, `clock`, `timeout` (default 30 s).
 
 ## Acting for a user: `kyaos.consent`
 
-A service that needs a user's consent answers with `needs_authorization`: a link to the service's own login and consent page and a single-use resume token. The user signs in there, is sent to Helix's consent page, picks a duration and which of the requested scopes to keep, and signs one grant with their own key. A grant is never renewed.
+A service that needs a user's consent answers with `needs_authorization`: a link to the service's own login and consent page and a single-use resume token. The user signs in there, is sent to Helix's consent page, picks a duration and which of the requested scopes to keep, and signs one service visa with their own key. A service visa is never renewed.
 
 ```python
 result = kyaos.consent.call_with_consent(
@@ -181,16 +181,16 @@ result = kyaos.consent.call_with_consent(
 
 - `for_user` (older name `user`) is required once the service asks for consent; without it the call raises `ConsentFlowError` with reason `for_user_required`.
 - It checks the service's signature on the challenge, and that the Helix the challenge names is one the service's DID document names (`helix_url_mismatch` otherwise).
-- It reads back a grant the user already gave, filed at Helix under the `for_user` label, so a restart needs no new prompt.
-- A 401 or 403 with a held grant drops the grant and retries once without it.
+- It reads back a service visa the user already gave, filed at Helix under the `for_user` label, so a restart needs no new prompt.
+- A 401 or 403 with a held service visa drops the service visa and retries once without it.
 
 `ConsentGrants` is the in-memory cache, per service and user; nothing is written to disk. Lower-level helpers mirror the JavaScript SDK: `find_consent_grants`, `find_filed_consent_grants`, `find_challenge_consent`, `await_challenge_consent`, `list_consent_grants`, `withdraw_consent`, and on the service side `create_consent_request`, `sign_consent_pass` (120 s at most) and `consent_page_url`.
 
-`kyaos.handle_needs_authorization()` checks a `needs_authorization` answer before the link is shown to anyone, and `kyaos.retry_with_resume()` sends a retry with the resume token (`_kyaos_resume`) and the grant (`_kyaos_delegation`).
+`kyaos.handle_needs_authorization()` checks a `needs_authorization` answer before the link is shown to anyone, and `kyaos.retry_with_resume()` sends a retry with the resume token (`_kyaos_resume`) and the service visa (`_kyaos_delegation`).
 
 ## Hand-offs and the registry
 
-`kyaos.hand_off(helix_url, signer, invoker, scopes, *, chain=None, service_did=None, valid_until=None, caveats=None, sign_own_list=None, http=None, resolve_card=None, check_depth=True, now=None)` signs a delegation link to another agent with the agent's own signer and has Helix keep a copy. It returns `{"link", "chain"}`. It checks the `maxDelegationDepth` limits first. `service_did` is required without `chain`; `valid_until` defaults to the parent link's end, or one hour for a hand-off of the agent's own. A refusal raises `HandOffError` with `step` (`depth`, `entry`, `list`, `copy`).
+`kyaos.hand_off(helix_url, signer, invoker, scopes, *, chain=None, service_did=None, valid_until=None, caveats=None, sign_own_list=None, http=None, resolve_card=None, check_depth=True, now=None)` signs a service visa for another agent with the agent's own signer and has Helix keep a copy. It returns `{"link", "chain"}`. It checks the `maxDelegationDepth` limits first. `service_did` is required without `chain`; `valid_until` defaults to the parent service visa's end, or one hour for a hand-off of the agent's own. A refusal raises `HandOffError` with `step` (`depth`, `entry`, `list`, `copy`).
 
 `kyaos.registry.create_registry_client()` returns a client with `find_agents(q)`, `lookup(did)` and `resolve(url, expected_did=None)` (checks a service's DID from its `/.well-known/mcp`). `kyaos.registry.publish(signer, helix_url=None)` registers a discoverable agent that holds its own key.
 
@@ -227,7 +227,7 @@ The constructor is `HelixClient(base_url=None, admin_api_key=None, api_key=None)
 | `get_vc(vc_id)` | Fetch VC details. |
 | `list_vcs(subject_did=None, status=None, limit=None)` | List VC summaries. |
 | `revoke_vc(vc_id)` | `POST /v1/vcs/:vcId/revoke`. |
-| `renew_vc(vc_id, privilege_scopes=None, expires_in_seconds=None)` | Renew a VC. The server renews only user credentials; attestations and grants are refused. |
+| `renew_vc(vc_id, privilege_scopes=None, expires_in_seconds=None)` | Renew a VC. The server renews only user credentials; base visas and service visas are refused. |
 | `register_vc(vc)` | `POST /v1/vcs/register`. Registers a credential signed outside the server. |
 | `check_vc_status(vc)` | Returns the status string from `GET /v1/vcs/:vcId/status`. |
 | `get_status_list(list_id)` | Fetch a status list credential. |
@@ -237,7 +237,7 @@ The constructor is `HelixClient(base_url=None, admin_api_key=None, api_key=None)
 | `request_user_challenge(user_did)` / `verify_user_challenge(challenge_id, signature)` | Request and answer a user-verification challenge. |
 | `fetch_session_public_key()` / `verify_session_token(token, public_key_hex)` | Fetch the API's session public key, and verify a session token against it. |
 
-Grants have no `HelixClient` method. A chain starts at user consent (`kyaos.consent`) or with a hand-off the agent signs itself (`kyaos.hand_off`). See [Delegation & Grants](../concepts/delegation.md).
+Service visas have no `HelixClient` method. A chain starts at user consent (`kyaos.consent`) or with a hand-off the agent signs itself (`kyaos.hand_off`). See [Delegation & Service Visas](../concepts/delegation.md).
 
 ## `SessionManager`
 
@@ -332,7 +332,7 @@ app = HelixMcpGate(
 
 On Starlette or FastAPI, use `app.add_middleware(HelixMcpGate, resource=..., ...)`.
 
-The gate verifies in the service's own process. The verifier resolves the agent's DID document and card, and checks the proof, the attestations and revocation status locally. The HelixID API is not asked per call.
+The gate verifies in the service's own process. The verifier resolves the agent's DID document and card, and checks the proof, the base visas and revocation status locally. The HelixID API is not asked per call.
 
 | Option | Effect |
 | --- | --- |
@@ -342,8 +342,8 @@ The gate verifies in the service's own process. The verifier resolves the agent'
 | `resource_scopes`, `prompt_scopes` | Per-resource and per-prompt scopes, deny by default. |
 | `minimum_level` | The lowest Card level a call must reach. Default `L3`; `l3_minus_satisfies_l3` defaults to `True`. Per tool through `tools`. |
 | `tool_scopes` | Per-tool required scopes. Deny by default: a tool that is not a key is refused with `TOOL_NOT_PERMITTED`. An empty list allows any verified caller. |
-| `tools` | Per-tool settings. `{"refund_order": {"require_delegation": True}}` makes that tool need a grant: an agent's own attestations are not enough. |
-| `needs_authorization` | Answers a call whose grant is missing with `needs_authorization` and a consent link, and verifies the retry that carries the resume token. Built with `create_needs_authorization(NeedsAuthorizationOptions(...))` (resume tokens are single use and live 600 s by default) and, for consent that starts at the service's own login, `create_service_login_consent(...)`. |
+| `tools` | Per-tool settings. `{"refund_order": {"require_delegation": True}}` makes that tool need a service visa: an agent's own base visas are not enough. |
+| `needs_authorization` | Answers a call whose service visa is missing with `needs_authorization` and a consent link, and verifies the retry that carries the resume token. Built with `create_needs_authorization(NeedsAuthorizationOptions(...))` (resume tokens are single use and live 600 s by default) and, for consent that starts at the service's own login, `create_service_login_consent(...)`. |
 | `kyaos` | The KYA-OS runtime from `create_kyaos(KyaOsOptions(signer=...))`: signs the service's answers and adds the handshake tool. |
 | `audit` | Left out, the gate builds its own audit (below). A dict or `GateAuditSettings` changes settings; `False` turns it off. |
 | `well_known` | `/.well-known/mcp`, on whenever the DID is known. `False` turns it off. |
@@ -359,8 +359,8 @@ The gate's `LocalVerifierOptions` and the SDK's core verifier (`helix_sdk.verifi
 
 | Setting | `LocalVerifierOptions` (the gate) | `helix_sdk.verifier.VerifierOptions` |
 | --- | --- | --- |
-| `allow_own_authority` | `True`: an agent with no chain and no `responsibleParty` on its card gets its attested scopes that are in the catalog. A tool with `require_delegation` still needs a chain. | `False` |
-| `require_link_origin` | `True`: every link must carry `onBehalfOf` and `issuerType`. Pass `False` to read chains made before 4.0.0. | `False` |
+| `allow_own_authority` | `True`: an agent with no chain and no `responsibleParty` on its card gets the scopes of its base visas that are in the catalog. A tool with `require_delegation` still needs a chain. | `False` |
+| `require_link_origin` | `True`: every service visa must carry `onBehalfOf` and `issuerType`. Pass `False` to read chains made before 4.0.0. | `False` |
 | `trusted_issuers` | `"*"` | `"*"` (a seam) |
 | `max_chain_length`, `skew_seconds`, `max_clock_skew_ms` | 10, 5, 120,000 | 10, 5, 120,000 |
 
@@ -372,7 +372,7 @@ The gate's other defaults: an in-memory nonce store (or the one `KYAOS_NONCE_STO
 
 | Where | Credential |
 | --- | --- |
-| `params._meta` of the MCP request (any transport, including stdio) | A HelixID agent's request proof, and its grant when it carries one |
+| `params._meta` of the MCP request (any transport, including stdio) | A HelixID agent's request proof, and its chain of service visas when it carries one |
 | `Authorization: Bearer <token>` | OAuth access token |
 
 Ambiguity is rejected, not resolved: two `Authorization` headers raise `CREDENTIAL_CONFLICT`.
@@ -406,8 +406,8 @@ Delivery is `best-effort` by default: a failed write logs a warning (at most onc
 | `INSUFFICIENT_SCOPE` | 403 | `ToolScopeError`, with `required_scope` and `required_scopes`. |
 | `TOOL_NOT_PERMITTED` | 403 | The tool is not in `tool_scopes`. |
 | `RESOURCE_NOT_PERMITTED`, `PROMPT_NOT_PERMITTED` | 403 | The resource or prompt is not in `resource_scopes` / `prompt_scopes`. |
-| `NEEDS_AUTHORIZATION` | 403 | The agent has no grant that covers the tool. With the KYA-OS runtime (`kyaos`), the challenge is instead a tool result signed with outcome `needs_authorization`. |
-| `RESUME_REFUSED` | 403 | A retry's resume token or grant was refused. |
+| `NEEDS_AUTHORIZATION` | 403 | The agent has no service visa that covers the tool. With the KYA-OS runtime (`kyaos`), the challenge is instead a tool result signed with outcome `needs_authorization`. |
+| `RESUME_REFUSED` | 403 | A retry's resume token or service visa was refused. |
 | `KYAOS_REJECTED` | 400 | A KYA-OS session id that is unknown, expired or another agent's. |
 
 `AuthorizationServerUnavailableError` means the OAuth server could not be reached or gave an unusable answer. It is a server fault, not a bad credential.
@@ -510,7 +510,7 @@ python examples/request_proof_demo.py
 | `HELIX_VP_HEADER`, `helix_vp_headers()`, `read_helix_vp_header()`, `attach_helix_vp()` and the other `X-Helix-VP` helpers | There is no `X-Helix-VP` header. The proof rides in the MCP request's `_meta`. |
 | `HelixClient.delegate_authority()`, the wallet's `delegate()` | `kyaos.hand_off()`: the agent signs the link itself. |
 | `HelixClient.issue_service_delegation_grant()`, `HelixClient.get_agent_scopes()` | User consent: `kyaos.consent.call_with_consent()` (or `helix_transport`). `POST /v1/grants` is gone too. |
-| `renew_consent_hop()`, `ConsentHopKeeper`, `renew_before` (4.0.0) | Nothing. A grant is never renewed; when it ends the user is asked again. |
+| `renew_consent_hop()`, `ConsentHopKeeper`, `renew_before` (4.0.0) | Nothing. A service visa is never renewed; when it ends the user is asked again. |
 | `create_helix_consent()` (5.0.0) | `create_service_login_consent()`: consent starts at the service's own login. |
 | `helix-custody` command (4.0.0) | `helix`. |
 | `HelixClient.record_audit_event()`, `HelixClient.audit_sink()` (4.0.0) | Nothing. The gate sends audit by itself. |
