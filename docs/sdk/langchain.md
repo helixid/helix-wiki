@@ -3,36 +3,39 @@ id: langchain
 title: "@helixid/langchain"
 sidebar_label: "@helixid/langchain"
 sidebar_position: 4
-description: LangChain and LangGraph tool wrapper and scope-based tool filtering.
+description: LangChain and LangGraph tool wrapper that signs each MCP request, and scope-based tool filtering.
 ---
 
 # `@helixid/langchain`
 
-HelixID adapter for **LangChain and LangGraph**. It lets a wrapped tool sign each MCP request it sends with a fresh request proof, and it filters the tool list by the scopes the agent actually holds.
+HelixID adapter for **LangChain and LangGraph**. It lets a wrapped tool sign each MCP request it sends with a fresh request proof, and it filters the tool list by the scopes the agent holds.
 
 ```bash
 npm install @helixid/langchain @helixid/sdk-js
 ```
 
-`@langchain/core` is declared as an **optional peer dependency**. This page describes `@helixid/langchain` 1.0.0.
+`@langchain/core` is declared as an **optional peer dependency**. This page describes `@helixid/langchain` 1.0.2.
 
 ## Exports
 
 | Export | Purpose |
 | --- | --- |
-| `HelixIDToolWrapper(tool, options)` | Wraps a structured tool. While the wrapped tool runs, the requests it sends can be signed with `signCurrentRequest()`. The tool's input is unchanged. |
-| `signCurrentRequest(call)` | Inside a wrapped tool call: returns the MCP request with a fresh request proof (and the grant's chain, when given) in `params._meta`. Rejects outside a wrapped call. |
-| `filterToolsByScope(tools, client, agentDid)` | Keeps the tools whose `metadata.requiredScope` (or whose name) is among the agent's scopes. Tools with no `requiredScope` are kept. |
+| `HelixIDToolWrapper(tool, options)` | Wraps a structured tool (anything with `_call`). While the wrapped tool runs, the requests it sends can be signed with `signCurrentRequest()`. The tool's input is passed through unchanged. |
+| `signCurrentRequest(call)` | Inside a wrapped tool call: returns the MCP request `{ method, params }` with a fresh request proof at `params._meta["org.kya-os/request-proof"]` and, when a chain is set, the chain at `params._meta["org.kya-os/delegation-chain"]`. Rejects outside a wrapped call. |
+| `filterToolsByScope(tools, client, agentDid)` | Keeps the tools the agent has a scope for. See [below](#filtertoolsbyscope). |
 
-Types: `HelixIDToolWrapperOptions` (alias `LangChainMiddlewareOptions`), `StructuredToolLike`, `StructuredTool`.
+Types: `HelixIDToolWrapperOptions` (alias `LangChainMiddlewareOptions`), `RequestSigner`, `StructuredToolLike`, `StructuredTool`.
 
 ## `HelixIDToolWrapperOptions`
 
 | Option | Required | Purpose |
 | --- | --- | --- |
-| `signer` | Yes | The agent's signer: `HelixCustodialSigner` for a Helix-held key, `EnvSigner` for the agent's own key. |
+| `signer` | Yes | The agent's signer (`kyaos.Signer`): `HelixCustodialSigner` for a Helix-held key, `EnvSigner` for the agent's own key. |
 | `audience` | Yes | The DID of the service the tool calls. The proof is valid at that service only. |
-| `chain` | No | The grant the agent acts under: the delegation chain, root to leaf, or a function returning the current one. |
+| `chain` | No | The grant the agent acts under: the delegation chain, root to leaf, or a function (sync or async) returning the current one. Read at every call. Leave it out when the agent acts on its own attestations. |
+| `cnfJkt` | No | The RFC 7638 thumbprint of the key an OAuth access token is bound to, carried as `cnf.jkt`. |
+
+Under the hood each call is `kyaos.withRequestProof(call, signer, { audience, chain, cnfJkt })` from [`@helixid/sdk-js`](./sdk-js.md#the-request-proof). No headers are added.
 
 ## Usage
 
@@ -40,11 +43,8 @@ Types: `HelixIDToolWrapperOptions` (alias `LangChainMiddlewareOptions`), `Struct
 import { HelixCustodialSigner } from '@helixid/sdk-js';
 import { HelixIDToolWrapper, signCurrentRequest } from '@helixid/langchain';
 
-const signer = new HelixCustodialSigner({
-  apiUrl: 'https://api.helixid.dev',
-  did: process.env.AGENT_DID!,
-  apiKey: process.env.HELIX_API_KEY!, // this agent's API key
-});
+// Reads HELIX_AGENT_DID and HELIX_API_KEY. For the agent's own key: await EnvSigner.fromEnv().
+const signer = new HelixCustodialSigner();
 
 const lookupOrder = {
   name: 'lookup_order',
@@ -65,10 +65,20 @@ const wrapped = HelixIDToolWrapper(lookupOrder, {
 });
 ```
 
-Each request gets its own proof, bound to that request's body and to the service. Nothing about identity appears in the tool input, so it stays out of the model's arguments.
+Each request gets its own proof, bound to that request's body and to the service. The signer is held in an `AsyncLocalStorage` for the duration of the call, so nothing about identity appears in the tool input or in the model's arguments.
 
-`filterToolsByScope()` is worth using alongside the wrapper: it keeps tools the agent has no scope for out of the model's choices entirely, so the model never proposes a call that is going to be refused. See [LangChain Integration](../integrations/langchain.md).
+An agent that talks to MCP services through the official MCP client can skip the wrapper and connect with `helixTransport` from [`@helixid/sdk-js`](./sdk-js.md#the-signing-transport-for-the-mcp-client), which also handles consent.
+
+## `filterToolsByScope`
+
+`filterToolsByScope<T>(tools: T[], client: HelixClient, agentDid: string): Promise<T[]>` keeps tools the agent has no scope for out of the model's choices, so the model never proposes a call that is going to be refused.
+
+- It calls `client.listVCs({ subjectDid: agentDid, status: 'active' })` and takes the `scopes` of the first active credential returned. The `HelixClient` must be allowed to list credentials (on a self-hosted server, the admin key).
+- With no active credential it throws `No active credential for this agent. Run onboarding first.`
+- A tool with no `metadata.requiredScope` is kept. A tool with one is kept when that scope, or the tool's name, is among the scopes.
+
+Filtering is a convenience for the model, not a security boundary: the service still verifies each request and enforces scopes. See [LangChain Integration](../integrations/langchain.md).
 
 :::note[Removed]
-`currentHelixVPHeaders()` and `encodeBase64UrlJson()` are gone, with the `X-Helix-VP` header: use `signCurrentRequest()`. The wrapper options no longer take `client`, `agentDid`, `targetService` or `userDid`; they take `signer`, `audience` and `chain`. `HelixIDMiddleware` was removed earlier.
+`currentHelixVPHeaders()` and `encodeBase64UrlJson()` are gone (1.0.0), with the `X-Helix-VP` header: use `signCurrentRequest()`. `HelixIDMiddleware` was replaced by `HelixIDToolWrapper` (0.4.0). The wrapper options no longer take `client`, `agentDid`, `targetService` or `userDid`; they take `signer`, `audience`, `chain` and `cnfJkt`.
 :::

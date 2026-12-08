@@ -3,7 +3,7 @@ id: sdk-js
 title: "@helixid/sdk-js"
 sidebar_label: "@helixid/sdk-js"
 sidebar_position: 1
-description: The main HelixID SDK — the signers, the per-request proof, own-key onboarding, HelixClient and sessions.
+description: The main HelixID SDK — signers, the per-request proof, the MCP client transport, consent, hand-offs, connections, own-key onboarding and HelixClient.
 ---
 
 # `@helixid/sdk-js`
@@ -14,7 +14,7 @@ The main SDK. Install it in the agent, to sign each request, and in operator too
 npm install @helixid/sdk-js
 ```
 
-This page describes `@helixid/sdk-js` 1.0.1.
+This page describes `@helixid/sdk-js` 3.2.0. The package is ESM (`"type": "module"`).
 
 :::note[The package is `@helixid/sdk-js`]
 Not `@helixid/sdk`. Earlier planning documents used the shorter name; the published package is `@helixid/sdk-js`.
@@ -22,64 +22,126 @@ Not `@helixid/sdk`. Earlier planning documents used the shorter name; the publis
 
 ## The model: the agent signs each request
 
-An agent holds one `AgentIdentityCredential` and one `CapabilityAttestationCredential` per scope. They are published on its Entity Card (`card.json`), which is reachable from its DID document. The agent does not send them.
+An agent is its DID, its capability attestations (one per scope, signed by the agent's account, the controller named in its DID document) and the grants given to it. There is no identity credential. The attestations are published on the agent's Entity Card (`card.json`), which its DID document points to. The agent does not send them.
 
-For each call, the agent signs a **request proof** with its key and puts it in the MCP request's `_meta`. The service verifies the proof in its own process and reads the agent's card itself.
+For each call, the agent signs a **request proof** with its key and puts it in the MCP request's `_meta["org.kya-os/request-proof"]`. When it acts for a user or another agent, the delegation chain rides next to it in `_meta["org.kya-os/delegation-chain"]`. The service verifies both in its own process and reads the agent's card itself. There is no per-call request to HelixID.
 
 | Step | Export |
 | --- | --- |
 | Build a signer for a Helix-held key | `HelixCustodialSigner` |
-| Build a signer for the agent's own key | `EnvSigner` (also `kyaos.EnvSigner`) |
-| Sign a request | `kyaos.withRequestProof(call, signer, { audience, chain? })` |
+| Build a signer for the agent's own key | `EnvSigner` (`EnvSigner.fromEnv()`), or `kyaos.EnvSigner` |
+| Connect the official MCP client, signing every call | `helixTransport(url)` |
+| Sign one request yourself | `kyaos.withRequestProof(call, signer, { audience, chain? })` |
+| Act for a user (consent) | `kyaos.consent.callWithConsent()` |
+| Hand work to another agent | `kyaos.handOff()` |
+| Use a user's upstream account (GitHub) | `kyaos.connections.createConnectionsClient()` |
+| Find agents, check a service | `kyaos.registry.createRegistryClient()` |
 | Enroll an agent that holds its own key | `helixInit()`, `activateAgent()` — what `helix init` and `helix activate` run |
-| Handle a `needs_authorization` answer | `kyaos.handleNeedsAuthorization()`, `kyaos.retryWithResume()` |
+
+## Environment variables
+
+The signers read the agent's identity from the environment, so no DID needs to be in code.
+
+| Variable | Read by | Meaning |
+| --- | --- | --- |
+| `HELIX_AGENT_DID` | `HelixCustodialSigner`, both `EnvSigner` classes, `helixTransport` | The agent's DID. Used when no `did` option is passed. Must start with `did:`. |
+| `HELIX_API_KEY` | `HelixCustodialSigner`, `helixTransport` | The agent's API key, for a key Helix holds. Used when no `apiKey` (or `adminApiKey`) is passed. |
+| `HELIX_API_URL` | `HelixCustodialSigner` | Where the Helix-held key signs. Default `https://api.helixid.dev`. |
+| `HELIX_SIGNING_KEY` | both `EnvSigner` classes, `helixTransport` | The agent's own Ed25519 private key (raw 32-byte hex or PKCS8 seed hex). The name can be changed with `envVar`. |
+| `HELIX_OUTBOUND_DEVELOPMENT` | Entity Card fetches | `1` lets outbound fetches reach loopback hosts, for a local own-hosting test. Never set it in production. |
+
+`HelixClient` reads no environment variables. There is no `HELIX_AGENT_KID` (the key id is found in the DID document) and no `TARGET_SERVICE` (the service DID is read from its `/.well-known/mcp`).
 
 ## Signers
 
-A signer is whatever holds the agent's key, or reaches it. Everything that signs takes a `Signer`, so application code is the same for both kinds. Only the line that builds the signer differs.
+A signer is whatever holds the agent's key, or reaches it. Everything that signs takes a `Signer` (`{ did, kid, sign(data) }`), so application code is the same for both kinds. Only the line that builds the signer differs.
 
 ### `HelixCustodialSigner` — Helix-held key (default)
 
-HelixID keeps the key. The signer holds no key: each `sign()` calls `POST /v1/agents/{did}/sign`.
+HelixID keeps the key. The signer holds no key: each `sign()` calls `POST /v1/agents/{did}/sign` (or `/v1/services/…`, `/v1/owners/…` for other subjects) and checks that a 64-byte signature with the expected `kid` comes back.
 
 ```typescript
 import { HelixCustodialSigner } from '@helixid/sdk-js'
 
-const signer = new HelixCustodialSigner({
-  apiUrl: 'https://api.helixid.dev',
-  did: process.env.AGENT_DID!,
-  apiKey: process.env.HELIX_API_KEY!, // this agent's API key
-})
+// Reads HELIX_AGENT_DID and HELIX_API_KEY; signs at https://api.helixid.dev.
+const signer = new HelixCustodialSigner()
 ```
 
-| Option | Purpose |
+| Option | Default |
 | --- | --- |
-| `apiUrl` | The HelixID API. |
-| `did` | The agent's DID. |
-| `apiKey` | An API key. A key is tied to one agent: it can only sign for that agent. |
-| `adminApiKey` | Self-hosted server: the admin key, in place of `apiKey`. |
-| `kid` | The key's fragment in the DID document. Default `key-1`. |
-| `subject` | What the DID is: `agent` (default), `service` or `owner`. |
+| `did` | `HELIX_AGENT_DID` from `env`. |
+| `apiKey` | `HELIX_API_KEY` from `env`, unless `adminApiKey` or `client` is given. The constructor throws when there is no key. A key is tied to one agent: it can only sign for that agent. |
+| `adminApiKey` | None. Self-hosted server: the admin key, in place of `apiKey`. |
+| `apiUrl` | `HELIX_API_URL` from `env`, else `https://api.helixid.dev`. |
+| `kid` | `key-1` (for a `did:key`, its multibase value). Accepts `key-1`, `#key-1` or `<did>#key-1`. |
+| `subject` | `agent`. Also `service` or `owner`. |
+| `env` | `process.env`. Where the variables above are read. |
+| `fetch`, `client` | A custom fetch, or an existing `HelixCustodyClient` instead of the connection options. |
 
 ### `EnvSigner` — own key
 
-The agent holds its key. The signer reads it from an environment variable at each signature and never keeps it.
+The agent holds its key. The signer reads it from an environment variable at each signature and never keeps it, so logging the signer shows only the DID and `kid`.
+
+There are two classes with this name:
+
+| Class | Import | Difference |
+| --- | --- | --- |
+| `EnvSigner` (top level) | `import { EnvSigner } from '@helixid/sdk-js'` | Has `static async fromEnv()`: works out the public key from `HELIX_SIGNING_KEY`, reads the agent's published DID document once and takes the `kid` of the matching key. Throws when the document cannot be read or has no matching key. Use this one. |
+| `kyaos.EnvSigner` | `import { kyaos } from '@helixid/sdk-js'` | Same constructor options, no `fromEnv`. Adds a `verificationMethodId` getter (`<did>#<kid>`). |
 
 ```typescript
-import { kyaos } from '@helixid/sdk-js'
+import { EnvSigner } from '@helixid/sdk-js'
 
-const signer = new kyaos.EnvSigner({ did: process.env.AGENT_DID! }) // key in HELIX_SIGNING_KEY
+// Reads HELIX_AGENT_DID and HELIX_SIGNING_KEY, and finds the key's id in the DID document.
+const signer = await EnvSigner.fromEnv()
 ```
+
+| Option | Default |
+| --- | --- |
+| `did` | `HELIX_AGENT_DID` from `env`. |
+| `kid` | `key-1` (for a `did:key`, its multibase value). Not taken by `fromEnv`, which looks it up. |
+| `envVar` | `HELIX_SIGNING_KEY`. The variable that holds the private key. |
+| `env` | `process.env`. |
+
+Both have `publicKeyHex()`. `fromEnv` also takes `resolveDid`.
+
+`helix init` writes `HELIX_AGENT_DID` and `HELIX_SIGNING_KEY` to `signing-key.env` in the output directory. See [`@helixid/cli`](./cli.md#onboarding-an-agent-that-holds-its-own-key).
+
+## The signing transport for the MCP client
+
+`helixTransport(url, options?)` returns a transport for the official MCP client (`@modelcontextprotocol/sdk`). An agent written in code connects through it and writes nothing else for HelixID.
+
+```typescript
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { helixTransport } from '@helixid/sdk-js'
+
+const client = new Client({ name: 'travel-agent', version: '1.0.0' })
+await client.connect(helixTransport('https://orders.example/mcp', { user: 'ada' }))
+const result = await client.callTool({ name: 'lookup_order', arguments: { orderId: 'o-1' } })
+```
+
+- **Signer.** Default from the environment: `HELIX_SIGNING_KEY` set → `EnvSigner.fromEnv()`; else `HELIX_API_KEY` set → `HelixCustodialSigner`; else it throws. Both need `HELIX_AGENT_DID`.
+- **Service DID.** Read from the service's `/.well-known/mcp`, which the gate serves. Pass `serviceDid` to skip that.
+- **Signed answers.** When the service's `/.well-known/mcp` says it signs its answers, each answer's response proof is checked. An answer whose signature does not hold is a JSON-RPC error (code `-32603`), never handed to the client. `requireSignedAnswers` overrides the default.
+- **Consent.** Handled inside, with `callWithConsent`. When the user must approve, the call returns a normal tool result (`isError: false`) whose text asks the user to open the link, approve, and ask again, and whose `structuredContent` is `{ authorizationRequired: true, authorizationUrl, scopes, expiresAt }`. The next call carries the grant.
+- **Wire.** MCP Streamable HTTP: one POST per message, JSON or event-stream answers, the session id carried on.
 
 | Option | Purpose |
 | --- | --- |
-| `did` | The agent's DID. |
-| `kid` | The key's fragment in the DID document. Default `key-1`. |
-| `envVar` | The variable holding the private key. Default `HELIX_SIGNING_KEY`. |
+| `signer` | The agent's signer. Default from the environment, as above. |
+| `serviceDid` | The service's DID, when known. |
+| `user` | Your own label for the user the agent acts for. Needed once a service asks for consent; without it the call fails with `for_user_required`. |
+| `grants` | A `ConsentGrants` store. Default one per signer. |
+| `onAuthorizationRequired` | Called with the consent link, besides the tool result that carries it. |
+| `requireSignedAnswers` | Whether answers must carry a valid response proof. Default: what `/.well-known/mcp` says. |
+| `resolveDid` | DID resolver. Default the built-in `did:key` and `did:web` resolver. |
+| `env`, `headers`, `fetch`, `clock` | Where variables are read, extra headers on every request (an OAuth bearer token, say), a custom fetch, a clock. |
 
-`helix init` writes the key to `signing-key.env` in the output directory. See [`@helixid/cli`](./cli.md#onboarding-an-agent-that-holds-its-own-key).
+Frameworks that only take a URL cannot use it: they never hand over a transport.
 
 ## The request proof
+
+For code that builds its own requests:
 
 ```typescript
 import { kyaos } from '@helixid/sdk-js'
@@ -97,32 +159,196 @@ await fetch('https://orders.example.com/mcp', {
 })
 ```
 
-`withRequestProof` takes a tool call (`{ name, arguments }`) or a JSON-RPC request (`{ method, params }`) and returns `{ method, params }` with the proof in `params._meta`. The call is a normal MCP JSON-RPC `tools/call`, POSTed to the service's `/mcp`.
+`withRequestProof` takes a tool call (`{ name, arguments }`) or a JSON-RPC request (`{ method, params }`) and returns `{ method, params }`. The proof (`org.kya-os/proof.v1`) is at `params._meta["org.kya-os/request-proof"]`; with `chain` set, the chain is at `params._meta["org.kya-os/delegation-chain"]`. Other `_meta` members are kept. `_meta` is not covered by the request hash.
 
 | Option | Purpose |
 | --- | --- |
-| `audience` | The service's DID. Required. The proof is valid at that service only. |
-| `chain` | The grant the agent acts under: the delegation chain, root to leaf. Leave it out when the agent acts on its own attestations. |
+| `audience` | The service's DID. Required, and must be a DID. The proof is valid at that service only. |
+| `chain` | The grant the agent acts under: the delegation chain, root to leaf. At most 10 links, each with an `eddsa-jcs-2022` Data Integrity proof. Leave it out when the agent acts on its own attestations. |
+| `cnfJkt` | The thumbprint of a key an access token is bound to, when the service uses one. |
+| `ttlSeconds` | 1 to 60. Default 60. |
+| `nonce`, `now` | Override the generated nonce and the clock. |
 
-A proof is bound to one request body and one service. It carries a nonce and lives 60 seconds at most. Sign a fresh one for every call; the verifier refuses a proof it has already seen.
+A proof is bound to one request body and one service, carries a nonce and lives 60 seconds at most. Sign a fresh one for every call; the verifier refuses a proof it has already seen.
 
-`kyaos.mintRequestProof(call, signer, { audience })` returns the proof alone, and `kyaos.attachChain(hops)` the `_meta` member that carries a chain, for callers that build `_meta` themselves.
+`kyaos.mintRequestProof(call, signer, options)` returns the proof alone. `kyaos.attachChain(hops)` returns the `_meta` member that carries a chain. `kyaos.requestHashContentDigest(call)` returns the request hash as `sha-256=:<base64>:`.
 
-## When the service answers `needs_authorization`
+## Acting for a user: `kyaos.consent`
 
-An agent with a DID but no grant for a tool gets `needs_authorization` instead of a result, with a consent link and a resume token. The user opens the link and approves. The agent then retries with the resume token.
+A service that needs a user's consent answers the call with `needs_authorization`: a link to the service's own login and consent page, and a single-use resume token. The service signs its user in and sends them to Helix's consent page with a consent pass. The user picks how long to allow the agent for and which of the requested scopes to keep, and signs one grant with their own key. A grant is never renewed: when it ends, or the user withdraws it, the user is asked again.
 
-`kyaos.handleNeedsAuthorization()` checks the answer before the link is shown to anyone, and `kyaos.retryWithResume()` sends the retry.
+`callWithConsent` runs the whole loop for the agent.
+
+```typescript
+const result = await kyaos.consent.callWithConsent(
+  { name: 'place_order', arguments: { item: 'tea' } },
+  {
+    signer,
+    serviceDid: 'did:web:orders.example.com',
+    send,          // sends one signed tools/call and resolves the JSON-RPC result; throws with `status` on a refusal
+    resolveDid,    // resolves the service's DID document
+    forUser: 'ada', // your own label for the user
+    onAuthorizationRequired: ({ authorizationUrl }) => console.log(`Open ${authorizationUrl} to allow this`),
+  },
+)
+// { status: 'ok', response, grant? } or, with waitForUser: false,
+// { status: 'authorization_required', authorizationUrl, scopes, expiresAt, message }
+```
+
+What it does:
+
+1. Signs the call with `withRequestProof`, carrying the grant it holds for this user and service, if any. A 401 or 403 with a held grant drops the grant and retries without it.
+2. On `needs_authorization`, it needs `forUser` (else `ConsentFlowError` `for_user_required`, before anything else). It checks the service's response proof, and checks that the Helix the challenge names is one the service's DID document names (a `HelixIdService` entry), or the host of the service's DID (`helix_url_mismatch` otherwise).
+3. Looks for a live grant the user already gave, filed at Helix under the `forUser` label. After a restart, this is how a grant comes back, with no new prompt.
+4. Otherwise calls `onAuthorizationRequired` once, waits for the user (unless `waitForUser: false`), and sends the call again with the grant.
+
+| Option | Default |
+| --- | --- |
+| `signer`, `serviceDid`, `send`, `resolveDid` | Required. |
+| `forUser` (alias `user`) | None. Required once the service asks for consent. A grant filed under another label, or none, is never used for this user. |
+| `grants` | A `ConsentGrants` store kept per signer. |
+| `onAuthorizationRequired` | None. |
+| `waitForUser` | `true`. `false` returns `authorization_required` at once; the next call picks the grant up. |
+| `timeoutMs` | 300,000. |
+| `intervalMs`, `fetch`, `sleep`, `clock` | Polling interval and test seams. |
+
+`ConsentGrants` is the in-memory cache of grants, per service and user (`get`, `put`, `drop`, `pending`, `setPending`). It writes nothing to disk; expired grants are forgotten.
+
+Other agent-side helpers:
+
+| Export | Purpose |
+| --- | --- |
+| `findConsentGrants({ signer, agentDid, serviceDid, authorizationUrl? \| helixUrl + serviceUserId })` | `POST /v1/consent/grants`, signed by the agent: the user's live grants to this agent at that service, newest first. Each is checked like a new grant; one that fails is left out. |
+| `findFiledConsentGrants`, `findChallengeConsent`, `awaitChallengeConsent`, `awaitConsentHop`, `fetchConsentResult` | The lookups and waits `callWithConsent` uses. |
+| `listConsentGrants(options)` | An agent lists the grants given to it (all, at one service, or for one user there); a service lists the grants one of its users gave. |
+| `verifyConsentHop`, `verifyServiceHelix` | Check a grant, and check a service's Helix against its DID document. |
+| `withdrawConsent({ helixUrl, signer, consentId })` | Withdraw a grant. The service or the agent the grant was given to may sign it. Withdrawal revokes the grant. |
+
+Service-side helpers (the gate uses them through `createServiceLoginConsent`): `createConsentRequest` (`POST /v1/consent/requests`), `signConsentPass` (a pass lives 120 s at most), `consentPageUrl`, `unsignedRootGrant`.
+
+Errors are `ConsentFlowError` (code `CONSENT_FLOW_FAILED`) with a `reason`: `consent_request_refused`, `consent_hop_invalid`, `consent_not_approved`, `consent_timeout`, `consent_lookup_refused`, `consent_withdrawal_refused`, `consent_url_invalid`, `consent_unreachable`, `helix_url_mismatch`, `for_user_required`; and `helixCode` when Helix gave one.
+
+### Lower-level `needs_authorization` helpers
+
+`kyaos.handleNeedsAuthorization(response, serviceDid, resolveDid, { request })` checks the service's response proof and that its outcome is `needs_authorization`, before the link is shown to anyone. The challenge is `{ error: 'needs_authorization', message, authorizationUrl, resumeToken, expiresAt, scopes, display?, helixConsent? }`. `kyaos.withResume(params, resumeToken, credential)` adds the `_kyaos_resume` and `_kyaos_delegation` arguments, and `kyaos.retryWithResume()` sends the retry. A bad challenge throws `NeedsAuthorizationError` (`challenge_missing`, `challenge_malformed`, `challenge_outcome_mismatch`, `authorization_url_invalid`, `challenge_expired`).
+
+## Handing work to another agent: `kyaos.handOff`
+
+An agent can start a chain itself, or pass on a chain it holds (a user's consent), by signing a delegation link to another agent with its own signer. Helix signs nothing.
+
+```typescript
+const { link, chain } = await kyaos.handOff({
+  helixUrl: 'https://api.helixid.dev',
+  signer,
+  invoker: 'did:web:api.helixid.dev:agents:…', // the agent the work goes to
+  scopes: ['orders:read'],
+  serviceDid: 'did:web:orders.example.com',   // required when there is no `chain`
+})
+// The receiving agent sends `chain` with withRequestProof({ chain }).
+```
+
+It checks delegation depth first, from the `maxDelegationDepth` in the capability attestations on the cards of the signer and of every agent that signed a link of `chain`, and signs nothing that would go too deep. Then it takes a revocation entry on the agent's own status list, signs the link, signs its own list when it holds its own key, and sends Helix a copy of the link to keep. The service checks the depth again when the call arrives; that check is the one that counts.
+
+| Option | Purpose |
+| --- | --- |
+| `helixUrl`, `signer`, `invoker`, `scopes` | Required. `scopes` can never exceed what the agent holds or the chain allows. |
+| `chain` | The chain the agent holds, root first, to pass on. Its last link must have been given to the signer. Omitted: a hand-off of the agent's own. |
+| `serviceDid` | Required when there is no `chain`. |
+| `validUntil` | Default the end of the parent link, or one hour for a hand-off of its own. |
+| `caveats` | Optional caveats on the link. |
+| `signOwnList` | Default: true for any signer except `HelixCustodialSigner`. |
+| `checkDepth` | Default `true`. `false` leaves the check to the service. |
+| `resolveCard`, `fetch`, `now` | Test seams. |
+
+A refusal throws `HandOffError` with `step` (`depth`, `entry`, `list` or `copy`) and `status`. `kyaos.cardDepthLimit(card, did)` reads an agent's limit from its card.
+
+For code that signs links itself: `kyaos.buildDelegationHop(input, signer)` signs one link with `eddsa-jcs-2022`, and `kyaos.firstLinkInput(input, agentDid)` fills in a first link (`parentCapability` = `invocationTarget`, `onBehalfOf` = the agent, `issuerType: 'agent'`).
+
+## Upstream accounts: `kyaos.connections`
+
+On the hosted service, an agent can link its user's upstream account (GitHub first) through Helix, and get that user's upstream token for each use. Every call to Helix is a JWS the agent signs with its DID key. The token comes from an RFC 8693 token exchange; the agent never holds Helix's client secret and should not store the upstream token. The Python SDK has no equivalent yet.
+
+```typescript
+const connections = kyaos.connections.createConnectionsClient({ helixUrl: 'https://api.helixid.dev', signer })
+
+const { connection, authorizationUrl } = await connections.connect({
+  connector: 'github-app',
+  scopes: [kyaos.connections.repoScope('read', 'acme/web')],
+  userRef: 'ada',
+})
+// Show authorizationUrl to the user, then:
+await connections.waitUntilActive(connection.id)
+
+const { accessToken } = await connections.getToken({ connector: 'github-app', userRef: 'ada' }, { scope: ['repo:read:acme/web'] })
+```
+
+Connectors: `github` (a GitHub OAuth App with GitHub's own scopes, such as `repo`) and `github-app` (Helix's GitHub App with per-repository scopes `repo:read:<owner>/<repo>` and `repo:write:<owner>/<repo>`; `repoScope()` builds them). Both default the token's resource to `https://api.github.com`.
+
+| Method | What it does |
+| --- | --- |
+| `connect({ connector, scopes, userRef, label? })` | `POST /v1/connections`. Returns `{ connection, authorizationUrl, expiresAt }`. `label` defaults to `default`. |
+| `status(connectionId)` | `GET /v1/connections/:id`. |
+| `list(userRef, { connector? })` | `GET /v1/connections`. The user's live connections held by this agent (active or still being linked), newest first. |
+| `waitUntilActive(connectionId, { timeoutMs?, intervalMs? })` | Polls until active. Defaults 600,000 ms and 2,000 ms. Throws `connection_not_active` (denied, expired, revoked) or `connection_timeout`. |
+| `getToken(target, { resource?, scope?, grant? })` | `POST /v1/token`. `target` is `{ connection }` or `{ connector, userRef, label? }`; by connector, Helix uses the newest connection whose grant covers `scope`. |
+| `revoke(connectionId)` | `DELETE /v1/connections/:id`. |
+| `disconnect(target)` | By id, the same as `revoke`. By `{ connector, userRef, label? }`, `DELETE /v1/connections`: revokes every active connection there (each grant and its upstream tokens). Helix answers `connection_not_found` when nothing active matches. |
+
+A connection's `status` is `pending`, `authorizing`, `active`, `denied`, `expired` or `revoked`. Errors are `kyaos.connections.ConnectionFlowError` (code `CONNECTION_FLOW_FAILED`) with a `reason` (`connection_refused`, `connection_not_active`, `connection_timeout`, `connection_unreachable`, `connection_resource_required`) and `helixCode` when Helix gave one.
+
+### Chat tools: `list_connections`, `disconnect_connection`
+
+`kyaos.connections.tools(client, { userRef })` returns two tools for the agent's model, each `{ name, description, inputSchema, execute }`. The shape maps onto MCP, Anthropic, OpenAI or LangChain tools. `execute` never throws for a Helix refusal: it returns `{ ok: false, error, message }`.
+
+| Tool | Input | Result |
+| --- | --- | --- |
+| `list_connections` | `{ connector? }` | `{ ok: true, connections: [{ connector, label, account, status, scopes }] }` |
+| `disconnect_connection` | `{ connector?, label? }`, both optional | `{ ok: true, disconnected: [...], upstreamRevoked }` |
+
+`disconnect_connection` with no `connector` looks at the user's active connections:
+
+- Exactly one connected account (one connector and label; a read grant and a later write grant there count as one): it disconnects it.
+- Several: `{ ok: false, error: 'connector_required', message, connections: [...] }`, so the model can ask which one.
+- None: `{ ok: false, error: 'connection_not_found' }`.
+
+## Finding agents and checking a service: `kyaos.registry`
+
+```typescript
+const registry = kyaos.registry.createRegistryClient()
+const [agent] = await registry.findAgents('travel')
+const { serviceDid, toolsUrl } = await registry.resolve('https://air.example.com')
+```
+
+| Export | Purpose |
+| --- | --- |
+| `createRegistryClient({ fetch?, resolveDid? })` | `findAgents(q)` and `lookup(agentDid)` search the Helix agent registry at `https://api.helixid.dev/agent/registry`. `resolve(url, { expectedDid? })` reads the service's `/.well-known/mcp` and checks its DID document can be fetched. |
+| `publish({ signer, helixUrl? })` | A discoverable agent that holds its own key registers itself, signed with its key. `helixUrl` defaults to its `did:web` host. A Helix-held agent's deployment does this for it. |
+
+Agents are listed when "Make discoverable" is on (the default). Being listed gates no access. Services are not listed anywhere: an agent gets a service's URL from its user or its configuration. Errors are `RegistryError` (`no_helix_link`, `fetch_failed`, `registry_error`, `no_url`, `did_unresolvable`, `did_mismatch`, `publish_refused`).
+
+`kyaos.fetchWellKnownMcp(origin)` reads a service's `/.well-known/mcp` on its own.
 
 ## Own-key onboarding
 
-`helixInit(options)` generates the agent's key on this host and registers only its public half. `activateAgent(options)` asks HelixID to check the documents you published on your own domain and activate the agent. They are what [`helix init` and `helix activate`](./cli.md#onboarding-an-agent-that-holds-its-own-key) run, for hosts that would rather call a function than a CLI.
+`helixInit(options)` generates the agent's key on this host and registers only its public half. It writes `did.json`, `card.json`, `signing-key.env` and `helix-agent.json` to `outDir`. `activateAgent(options)` asks HelixID to check the documents you published on your own domain and activate the agent. They are what [`helix init` and `helix activate`](./cli.md#onboarding-an-agent-that-holds-its-own-key) run, for hosts that would rather call a function than a CLI.
+
+| `helixInit` option | Default |
+| --- | --- |
+| `apiUrl`, `enrollmentToken`, `outDir` | Required. |
+| `did` | None. Own hosting: the `did:web` you expect; refused if Helix recorded another. |
+| `kid` | The one Helix proposes (`key-1`). |
+| `activate` | `true`. Own hosting: check the documents resolve, then activate. |
+| `envVar` | `HELIX_SIGNING_KEY`. |
+
+Also exported: `checkOwnHosting`, `changeToSelfCustody` (what `helix custody take` runs), `rotateKey`, `reissueHop`, `rotationProof`, and `HelixCustodyClient` (the custody routes under `/v1/agents`, `/v1/services`, `/v1/owners`). The whole module is also available as the `custody` namespace.
 
 ## Verifying
 
-A service does not call this package directly. It uses the gate in [`@helixid/mcp-middleware`](./mcp.md), which runs the verifier in the service's own process.
+A service does not call this package directly. It uses the gate in [`@helixid/mcp-middleware`](./mcp.md), which runs the verifier in the service's own process. `createLocalVerifier` lives there, not here.
 
-The verifier itself is `kyaos.verifier.verify(input, seams, options)`. It resolves the agent's DID document and card, and checks the proof, the attestations, the grant and revocation status. `POST /v1/verify` on the API runs the same verifier for callers that want HelixID to do it.
+The verifier itself is `kyaos.verifier.verify(input, seams, options)`. It resolves the agent's DID document and card, and checks the proof, the attestations, the chain and revocation status. Its own option defaults are stricter than the gate's: `allowOwnAuthority` and `requireLinkOrigin` default to `false` here, `true` in `createLocalVerifier`. `POST /v1/verify` on the API runs the same verifier for callers that want HelixID to do it.
+
+`kyaos.verifyResponseProof()` checks a service's signed answer (`_meta["org.kya-os/response-proof"]`).
 
 ## `HelixClient`
 
@@ -157,28 +383,28 @@ An API key is tied to one agent or one service. An agent's key can only sign for
 
 | Method | Purpose |
 | --- | --- |
-| `createDID({ subjectType, domains? })` | Generate a keypair locally and register the public key with `POST /v1/dids`. Returns `{ did, keyPair, didDocument, hederaTransactionId }`. Not used for agents. |
-| `resolveDID(did, { live? })` | Resolve a DID through the API. |
+| `createDID({ subjectType, domains? })` | Generate a keypair locally and register the public key with `POST /v1/dids`. `subjectType` is `agent` or `user`. Returns `{ did, keyPair, didDocument, hederaTransactionId }`. Not how agents are created. |
+| `resolveDID(did, { live? })` | Resolve a DID through the API. Returns `{ did, didDocument, source }`. |
 | `addServiceEndpoint(did, endpoint)` / `removeServiceEndpoint(did, endpointId)` | Add or remove a DID service endpoint. |
 | `deactivateDID(did, reason)` | Deactivate a DID. |
-| `createService(input)` | Create a service (`POST /v1/services`). |
-| `issueVC(options)` | Have the server's issuer sign a credential (`POST /v1/vcs`). |
+| `createService({ serviceName, displayName, verifiedDomain, apiEndpoint? })` | Enroll a service on a self-hosted server (`POST /v1/services`). Returns `{ serviceDid, serviceName }`. Hosted accounts enroll services in the console. |
+| `issueVC(options)` | Have the server's issuer sign a credential (`POST /v1/vcs`). `expiresInSeconds` defaults to 90 days. |
 | `getVC(vcId)` | Fetch a credential. |
 | `listVCs({ subjectDid?, status?, limit? })` | List credential summaries. |
-| `revokeVC(vcId)` | Revoke a credential. |
-| `renewVC(vcId, { privilegeScopes?, expiresInSeconds? })` | Renew a credential with optional overrides. |
-| `registerVC(vc)` | Register a credential that was signed outside the server, so the server holds it and can list and revoke it. |
+| `revokeVC(vcId)` | Revoke a credential (no cascade). |
+| `renewVC(vcId, { privilegeScopes?, expiresInSeconds? })` | Renew a credential. The server renews only user credentials; attestations and grants are refused. |
+| `registerVC(vc)` | Register a credential that was signed outside the server, so the server holds it and can list and revoke it. Returns `{ vcId, alreadyRegistered }`. |
 | `checkVCStatus(vc)` | Return `active`, `revoked` or `expired`. |
 | `getStatusList(listId)` | Fetch a status list credential. |
 | `createStatusList({ listId?, length? })` | Create a status list credential. |
-| `getAuditLog(filters?)` | Read the audit log, one page at a time. |
-| `onboardAgent(enrollmentToken, domains = [])` | Redeem an enrollment token from `POST /v1/enrollment-tokens`. Returns `{ agentDid, vcId }`. Agents are normally created in the console or with `helix init` instead. |
+| `getAuditLog({ eventType?, family?, since?, cursor?, limit? })` | Read the audit log, one page at a time: `{ items, nextCursor }`. |
+| `onboardAgent(enrollmentToken, domains = [])` | The legacy enrollment route, `POST /v1/onboard`: the server generates and holds the key. Returns `{ agentDid, vcId }`. Create agents in the console, or with `helix init`, instead. |
 | `requestUserChallenge(userDid)` / `verifyUserChallenge(challengeId, signature)` | Request and answer a user-verification challenge. |
 | `fetchSessionPublicKey()` / `verifySessionToken(token, publicKeyHex)` | Fetch the API's session public key, and verify a session token against it. |
 
 On a self-hosted server, everything that writes or lists needs the admin key.
 
-Grants have no client method yet. Call the routes directly: `POST /v1/grants`, `POST /v1/grants/:id/hops`, `DELETE /v1/grants/:id`. See [Delegation & Grants](../concepts/delegation.md).
+Grants have no `HelixClient` method. A chain starts at user consent (`kyaos.consent`) or with a hand-off the agent signs itself (`kyaos.handOff`). See [Delegation & Grants](../concepts/delegation.md).
 
 ## Sessions, resolver, errors
 
@@ -189,7 +415,7 @@ Grants have no client method yet. Call the routes directly: `POST /v1/grants`, `
 | `new HelixDidResolver({ baseUrl }).resolve(did, { live? })` | Resolve a DID via the HelixID API into a DID Resolution result. |
 | `mapApiError(body)` | Convert an API error body into a typed `HelixError`. `HelixClient` does this for you. |
 
-The package re-exports the `HelixError` classes and the `ErrorCode` catalog, so `error.code` can be matched against the same codes the API returns.
+The package re-exports the `HelixError` classes and the `ErrorCodes` catalog, so `error.code` can be matched against the same codes the API returns. Every `HelixError` has `code`, `httpStatus` and `details`. The KYA-OS errors are `InvalidJWSError` (`JWS_INVALID`), `ResponseProofError` (`RESPONSE_PROOF_INVALID`), `NeedsAuthorizationError` (`NEEDS_AUTHORIZATION_INVALID`), `ConsentFlowError` (`CONSENT_FLOW_FAILED`) and `kyaos.connections.ConnectionFlowError` (`CONNECTION_FLOW_FAILED`). The catalog still holds the old `VP_*` codes and classes; nothing raises them.
 
 ### `SessionManager`
 
@@ -203,6 +429,10 @@ const claims = await session.verify(token)
 Signs and verifies JWTs with HMAC (HS256) using a symmetric secret. The constructor requires a secret of at least 16 characters and a positive integer `ttl` in seconds, and throws otherwise.
 
 Use this only when you control all verifiers and can securely store and rotate the secret. A session outlives revocation checks for as long as its `ttl`, so keep it short.
+
+## Audit
+
+The package exports the audit building blocks the gate uses: `AuditTrail`, `MemoryAuditSink`, `TeeAuditSink`, `HttpAuditRecorderClient` (with `check(producer)`, `POST /v1/audit/check`), `createAuditDelivery`, `MemoryAuditOutbox`, `DurableOutbox`, `validateAuditEvent`. Delivery modes are `required`, `buffered` and `best-effort` (the default: a failed write is a warning). A service normally gets all of this from [the gate](./mcp.md) without writing any of it.
 
 ## What `AgentWallet` is still for
 
@@ -226,9 +456,12 @@ For issuers that sign with their own keys.
 | Export | Purpose |
 | --- | --- |
 | `generateKeyPair()`, `signData()`, `verifySignature()`, `publicKeyToMultibase()`, `multibaseToPublicKeyHex()` | Ed25519 key and signature helpers. |
+| `generateAgentKey()`, `agentPublicKey()`, `toPublicKeyJwk()`, `toDidKey()`, `publicKeyFromDidKey()` | An agent's own key, generated on this host. |
 | `createEd25519Proof()`, `verifyEd25519Proof()` | Create and check a linked-data proof on a credential. |
-| `hashCanonicalPayload()`, `toCanonicalJson()`, `base58btcEncode()`, `base58btcDecode()` | Canonical JSON and hashing. |
+| `signAttestationDocument()`, `CredentialStore` | Sign a document with an `eddsa-jcs-2022` Data Integrity proof; hold an agent's attestations and chain links (`presentChain()`). |
+| `hashCanonicalPayload()`, `toCanonicalJson()`, `base58btcEncode()`, `base58btcDecode()`, `kyaos.canonicalize()` | Canonical JSON (RFC 8785) and hashing. |
 | `buildDIDDocument()` | Build a DID document for a DID and public key. |
+| `buildEntityCard()`, `resolveEntityCard()`, `fetchEntityCard()`, `validateEntityCard()` | Build, fetch and check an Entity Card. |
 | `buildStatusListCredential()`, `createStatusList()`, `getBit()` | Build a BitstringStatusList and read a bit from one. |
 
 ## Removed since earlier releases
@@ -237,10 +470,14 @@ If you are upgrading, these no longer exist:
 
 | Removed | Use instead |
 | --- | --- |
-| `client.signVP()`, `VPBuilder`, `verifyVP()` | There are no Verifiable Presentations. The agent signs each request with `kyaos.withRequestProof()`; the service verifies with the gate in `@helixid/mcp-middleware`. |
+| `client.signVP()`, `VPBuilder`, `verifyVP()` | There are no Verifiable Presentations. The agent signs each request with `kyaos.withRequestProof()` (or `helixTransport`); the service verifies with the gate in `@helixid/mcp-middleware`. |
 | `HELIX_VP_HEADER`, `helixVPHeaders()`, `readHelixVPHeader()`, `readHelixVPMeta()`, `encodeHelixVP()`, `decodeHelixVP()` | There is no `X-Helix-VP` header. The proof rides in the MCP request's `_meta`. |
-| `client.delegateAuthority()` | `POST /v1/grants/:id/hops`. |
-| `client.issueServiceDelegationGrant()`, `client.getAgentScopes()` | `POST /v1/grants`, or the consent link a `needs_authorization` answer carries. |
+| `client.delegateAuthority()` | `kyaos.handOff()`: the agent signs the link itself. |
+| `client.issueServiceDelegationGrant()`, `client.getAgentScopes()` | User consent: `kyaos.consent.callWithConsent()` (or `helixTransport`). `POST /v1/grants` is gone too. |
 | `checkScope()`, `requireScope()` | The gate's `toolScopes`. |
+| `renewConsentHop()`, `ConsentHopKeeper`, `renewBefore` | Nothing. A grant is never renewed; when it ends the user is asked again. |
+| `CredentialStore.identity`, `setIdentity()` | Nothing. Agents have no identity credential; `CredentialStore` holds `{ agentDid, attestations, hops }`. |
+| `client.recordAuditEvent()`, `client.auditSink()` | The gate sends audit by itself; `HttpAuditRecorderClient` for your own trail. |
 | `HelixClient.enroll`, `requestOnboardingChallenge`, `completeOnboarding` | Create the agent in the console or through the API; `helix init` for an agent that holds its own key. |
 | `AgentWallet.create`, `AgentWallet.generateKeypair`, `AgentWallet.fromKeypairAndCredential` | Agents sign through a `Signer`. Issuer wallets are created with `helix did create`. |
+| `HELIX_AGENT_KID` | Nothing. `EnvSigner.fromEnv()` finds the key id in the DID document. |

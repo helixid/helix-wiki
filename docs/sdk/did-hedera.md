@@ -24,7 +24,7 @@ Every anchor and every publish submits a paid Hedera transaction and debits the 
 
 ## Using it with a HelixID server
 
-`@helixid/did-hedera` is not a dependency of [`@helixid/core`](./core.md), not even an optional one. Install it next to the server yourself. Core loads it **dynamically**, in two places:
+`@helixid/did-hedera` is not a runtime dependency of [`@helixid/core`](./core.md), not even an optional one (core lists it only for its own tests). Install it next to the server yourself. Core loads it **dynamically**, in two places:
 
 - **Resolution.** When the server meets a `did:hedera` identifier, core's DID resolver looks for the package and calls its resolver. No configuration is needed beyond installing it.
 - **Creation.** With `DID_METHOD=hedera`, core constructs the package's `HieroHederaClient` at startup and uses it to anchor new agent DIDs.
@@ -51,9 +51,9 @@ With `DID_METHOD=hedera`, `POST /v1/onboard` does the following in one call:
 2. It asks the Hiero DID registrar for a DID-creation request for that public key.
 3. It signs the request's payload with the agent's key, which it holds in custody.
 4. It submits the signed request and waits for the new DID to become visible (up to three minutes).
-5. It issues the agent's credentials to the new `did:hedera` identifier.
+5. It issues the agent's capability attestations to the new `did:hedera` identifier.
 
-The caller sees the same response as with any other method: `{ agentDid, vcId }`.
+The caller sees the same response as with any other method: `{ agentDid, vcId }`, where `vcId` is the first capability attestation's id. `POST /v1/onboard` is the legacy enrollment route; agents created through the custody routes or the console get `did:web` identifiers.
 
 :::caution[Agent onboarding only, in this release]
 The registrar flow above is the only creation path the Hedera client implements. `POST /v1/services` and `POST /v1/dids` create DIDs without a signed creation request, and the client rejects that path. With `DID_METHOD=hedera`, plan on anchoring agent DIDs only.
@@ -100,6 +100,10 @@ import {
 | `anchorDidHedera(options)` | Registers a new `did:hedera` identity through the Hiero DID registrar. Returns `{ did, topicId, transactionId, didDocument }`. Paid. |
 | `publishStatusListToHCS(statusListVC, options)` | Publishes an already-signed status list credential to an HCS topic. Paid. |
 | `HieroHederaClient` | The client `@helixid/core` constructs when `DID_METHOD=hedera`. |
+
+Types: `HederaAnchorOptions`, `HederaPublishOptions`, `HederaDIDCreationRequest`, `HederaDIDCreationResult`, `HederaMessage`, `HederaTransactionResult`, `IHederaClient`.
+
+The package reads no environment variables itself: the operator id, key and network are passed in, by core's configuration or by the CLI and MCP server.
 
 `anchorDidHedera` takes:
 

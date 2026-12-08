@@ -14,10 +14,10 @@ A standalone **MCP server** that exposes HelixID operator workflows as tools: cr
 npm install -g @helixid/mcp-server
 ```
 
-Binary: `helix-mcp-server`. This page describes `@helixid/mcp-server` 0.2.3.
+Binary: `helix-mcp-server`. This page describes `@helixid/mcp-server` 0.2.5. (The server still names itself `helix-mcp-server` version `0.1.0` to MCP clients: the number is hard-coded.)
 
 :::note[Not the middleware]
-[`@helixid/mcp-middleware`](./mcp.md) is a library that *your* MCP server imports to authenticate callers. This package *is* an MCP server. Together they replace the earlier `@helixid/mcp` package.
+[`@helixid/mcp-middleware`](./mcp.md) is a library that *your* MCP server imports to authenticate callers. This package *is* an MCP server. An old `@helixid/mcp` package (0.1.2) is still on npm but is not maintained; use these two instead.
 :::
 
 ## Running it
@@ -54,12 +54,14 @@ Wallet, status list and credential paths are read and written on the machine tha
 
 ## Tools
 
+The server has exactly six tools, all operator tools. It has no connection tools: `list_connections` and `disconnect_connection` are chat tools an agent builds with `kyaos.connections.tools()` in [`@helixid/sdk-js`](./sdk-js.md#chat-tools-list_connections-disconnect_connection).
+
 | Tool | CLI equivalent | What it does |
 | --- | --- | --- |
 | `did_create` | `helix did create` | Create a DID (`did:web` or `did:hedera`) and its encrypted wallet file. `did:web` also creates the initial status list unless `statusList` is `false`. |
 | `issuer_init` | `helix issuer init` | Load an issuer wallet and report its DID, public key and verification method. |
 | `status_list_create` | `helix status-list create` | Create a signed BitstringStatusList credential file. |
-| `vc_issue` | `helix vc issue` | Sign a credential for an agent DID and assign it an index in the status list file. |
+| `vc_issue` | `helix vc issue` | Sign a `HelixAgentCredential` for an agent DID and assign it the next index in the status list file. |
 | `revoke` | `helix revoke` | Revoke a credential by flipping its bit in the status list file. |
 | `wallet_inspect` | `helix wallet inspect` | Report a wallet's DID, public key and stored credentials. Never returns the private key. |
 
@@ -69,7 +71,7 @@ A successful call returns one text content item holding the result as JSON. A fa
 
 | Argument | Required | Meaning |
 | --- | --- | --- |
-| `method` | Yes | `web` or `hedera`. |
+| `method` | Yes | `web` or `hedera`. Nothing else: the schema has no `key` (the package README's mention of `key` is out of date). |
 | `wallet` | Yes | Path to write the new encrypted wallet file. The call fails if the file already exists. |
 | `domain` | For `web` | The domain of the `did:web` DID. |
 | `network` | No | `testnet` (default), `previewnet` or `mainnet`. `hedera` only. |
@@ -77,6 +79,8 @@ A successful call returns one text content item holding the result as JSON. A fa
 | `statusListLength` | No | Status list capacity in bits. Default 131,072. |
 | `statusListOutput` | No | Status list file path. Default: `status-list.json` next to the wallet file. |
 | `statusListBaseUrl` | No | Public URL the status list will be served at. Default: `https://<domain>/.well-known/helix-status-list.json`. |
+
+For `hedera`, `@helixid/did-hedera` must be installed (else the call fails with `Hedera DID method requires: npm install @helixid/did-hedera`) and the Hedera operator variables set; anchoring spends HBAR.
 
 For `web`, the result holds `did`, `walletPath`, `didDocument`, `didDocumentUrl` (`https://<domain>/.well-known/did.json`, where you host the document) and, unless skipped, `statusList` (`output`, `baseUrl`, `length`). For `hedera`, it holds `did`, `walletPath` and `hedera` (`transactionId`, `topicId`).
 

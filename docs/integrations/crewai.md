@@ -8,7 +8,7 @@ description: Wire HelixID into a CrewAI crew so every tool call is signed for th
 
 # CrewAI
 
-The `helix_crewai` package does two things: it lets each tool sign the requests it sends, and it hides tools the agent has no scope for. It ships inside the [Python SDK](../sdk/sdk-py.md); CrewAI is Python-only, so there is no JavaScript counterpart.
+The `helix_crewai` package does two things: it lets each tool sign the requests it sends, and it hides tools the agent has no scope for. It ships inside the [Python SDK](../sdk/sdk-py.md); CrewAI is Python-only, so there is no JavaScript counterpart. It exports `helix_id_crewai_tool`, `sign_current_request`, `filter_crewai_tools_by_scope` and the `RequestSigner` type.
 
 ```bash
 pip install "helixid-sdk-py[crewai]"
@@ -19,17 +19,18 @@ The extra installs `crewai>=1.0` and needs Python 3.10 or later.
 ## Signing tool calls
 
 ```python
-helix_id_crewai_tool(tool, *, signer, audience, chain=None) -> BaseTool
+helix_id_crewai_tool(tool, *, signer, audience, chain=None, cnf_jkt=None) -> BaseTool
 ```
 
-`helix_id_crewai_tool` wraps a `crewai.tools.BaseTool`. While the wrapped tool runs, the requests it sends can be signed with `sign_current_request()`. The tool's own arguments are unchanged.
+`helix_id_crewai_tool` wraps a `crewai.tools.BaseTool`. It returns a new tool whose `_run` runs the original's while the requests it sends can be signed with `sign_current_request()`. The tool's own arguments are unchanged.
 
 | Argument | Meaning |
 | --- | --- |
 | `tool` | The tool to wrap. The wrapper keeps its `name`, `description` and `args_schema`. |
 | `signer` | The agent's signer: `HelixCustodialSigner` for a Helix-held key, `EnvSigner` for the agent's own key. |
 | `audience` | The DID of the service the tool calls. |
-| `chain` | Optional. The grant the agent acts under: the delegation chain, root to leaf. |
+| `chain` | Optional. The grant the agent acts under: the delegation chain, root to leaf, or a function returning the current one, read at every call. |
+| `cnf_jkt` | Optional. The RFC 7638 thumbprint of the signing key, carried as `cnf.jkt` when the agent also sends an OAuth token bound to that key. |
 
 ```python
 from helix_crewai import helix_id_crewai_tool
@@ -48,13 +49,13 @@ request = sign_current_request({"name": "lookup_order", "arguments": {"orderId":
 # request["params"]["_meta"] now carries the request proof
 ```
 
-The tool POSTs that request to the service's `/mcp` as a normal MCP JSON-RPC call. Outside a wrapped call the function raises, so an unwrapped tool cannot send an unsigned request by mistake.
+The tool POSTs that request to the service's `/mcp` as a normal MCP JSON-RPC call. With `chain`, the request also carries `params._meta["org.kya-os/delegation-chain"]`. Outside a wrapped call the function raises `RuntimeError`, so an unwrapped tool cannot send an unsigned request by mistake.
 
 ## What is signed
 
 - Each request gets its own proof. It is bound to that request's body and to `audience`, which must be the service's DID. It carries a nonce and lives 60 seconds at most.
-- With a Helix-held key, the default, signing is a call to `POST /v1/agents/{did}/sign`: HelixID keeps the key. With the agent's own key, signing is local.
-- With `chain`, the request also carries the agent's grant. Without it, the agent acts on its own attestations.
+- With a Helix-held key, the default on the hosted service, signing is a call to `POST /v1/agents/{did}/sign`: HelixID keeps the key. With the agent's own key, signing is local.
+- With `chain`, the request also carries the agent's grant. Without it, the agent acts on its own capability attestations.
 
 ## Filtering tools by scope
 
@@ -62,7 +63,9 @@ The tool POSTs that request to the service's `/mcp` as a normal MCP JSON-RPC cal
 filter_crewai_tools_by_scope(tools, client, agent_did) -> list
 ```
 
-CrewAI's `BaseTool` has no metadata field, so the filter reads a plain `required_scope` attribute. A tool without one is kept. `client` is a [`HelixClient`](../sdk/sdk-py.md#helixclient).
+CrewAI's `BaseTool` has no metadata field, so the filter reads a plain `required_scope` attribute. A tool without one is kept; a tool with one is kept when that scope, or the tool's name, is among the agent's scopes.
+
+`client` is a [`HelixClient`](../sdk/sdk-py.md#helixclient) whose API key may list the agent's credentials. The filter makes one call, `list_vcs(subject_did=agent_did, status="active")`, and takes the scopes of the first active credential it returns. With no active credential it raises `RuntimeError("No active credential for this agent. Run onboarding first.")`.
 
 ```python
 from helix_crewai import filter_crewai_tools_by_scope
@@ -71,6 +74,10 @@ allowed = filter_crewai_tools_by_scope([lookup_order, refund_order], client, age
 ```
 
 Filtering removes tools from the model's choices, so it does not propose a call that is going to be refused.
+
+:::caution
+The filter reads only the first active credential. An agent with several capability attestations (one per scope) may have tools hidden that the service would allow. Check what it keeps for your agent.
+:::
 
 :::note[Filter first, then wrap]
 The wrapper does not copy `required_scope`. Run `filter_crewai_tools_by_scope` on the original tools and wrap what is left; a wrapped tool has no `required_scope`, so the filter would keep it.
@@ -157,4 +164,4 @@ tool = helix_id_crewai_tool(
 )
 ```
 
-The grant comes from the user's consent. A call to a tool that needs it, made without it, is answered `needs_authorization` with a consent link. See [Who Issues What](../concepts/two-issuer-model.md#the-consent-flow).
+The grant comes from the user's consent. A call to a tool that needs it, made without it, is answered `needs_authorization` with a link to the service's own consent page, which signs the user in and sends them on to Helix's consent page. See [Agents that are not yet authorized](./mcp.md#agents-that-are-not-yet-authorized) and [Who Issues What](../concepts/two-issuer-model.md#the-consent-flow).
