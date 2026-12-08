@@ -10,7 +10,7 @@ description: Optional Hedera DID method support — anchor DIDs on Hedera Consen
 
 <span className="helix-badge helix-badge--shipped">Resolver shipped</span> <span className="helix-badge helix-badge--shipped">Agent DID anchoring shipped</span>
 
-Optional `did:hedera` method support: anchoring a DID on Hedera Consensus Service (HCS), resolving one back from a mirror node, and publishing a signed status list credential to HCS as an extra audit trail. The current version is **0.2.1**.
+Optional `did:hedera` method support: anchoring a DID on Hedera Consensus Service (HCS), resolving one back from a mirror node, and publishing a signed status list credential to HCS as an extra audit trail. The current version is **0.2.2**.
 
 Leave it out and `did:key` and `did:web` work with no ledger dependency at all.
 
@@ -24,9 +24,9 @@ Every anchor and every publish submits a paid Hedera transaction and debits the 
 
 ## Using it with a HelixID server
 
-`@helixid/did-hedera` is not a dependency of [`@helixid/core`](./core.md), not even an optional one. Install it next to the server yourself. Core loads it **dynamically**, in two places:
+`@helixid/did-hedera` is not a runtime dependency of [`@helixid/core`](./core.md), not even an optional one (core lists it only for its own tests). Install it next to the server yourself. Core loads it **dynamically**, in two places:
 
-- **Resolution.** When the verifier meets a `did:hedera` identifier, core's DID resolver looks for the package and calls its resolver. No configuration is needed beyond installing it.
+- **Resolution.** When the server meets a `did:hedera` identifier, core's DID resolver looks for the package and calls its resolver. No configuration is needed beyond installing it.
 - **Creation.** With `DID_METHOD=hedera`, core constructs the package's `HieroHederaClient` at startup and uses it to anchor new agent DIDs.
 
 If the package is missing, both fail with an error that names it, rather than a module-not-found stack trace.
@@ -51,21 +51,19 @@ With `DID_METHOD=hedera`, `POST /v1/onboard` does the following in one call:
 2. It asks the Hiero DID registrar for a DID-creation request for that public key.
 3. It signs the request's payload with the agent's key, which it holds in custody.
 4. It submits the signed request and waits for the new DID to become visible (up to three minutes).
-5. It issues the agent's `HelixAgentCredential` to the new `did:hedera` identifier.
+5. It issues the agent's base visas (capability attestations, `CapabilityAttestationCredential`) to the new `did:hedera` identifier.
 
-The caller sees the same response as with any other method: `{ agentDid, vcId }`.
+The caller sees the same response as with any other method: `{ agentDid, vcId }`, where `vcId` is the first base visa's id. `POST /v1/onboard` is the legacy enrollment route; agents created through the custody routes or the console get `did:web` identifiers.
 
 :::caution[Agent onboarding only, in this release]
-The registrar flow above is the only creation path the Hedera client implements. `POST /v1/services` and `POST /v1/dids` create DIDs without a signed creation request, and the client in 0.2.1 rejects that path. With `DID_METHOD=hedera`, plan on anchoring agent DIDs only.
-
-The open-source [`helixid`](https://github.com/helixid/helixid) server still pins `@helixid/did-hedera` `^0.1.2` and `@helixid/core` `^2.0.1` on `main`, and its `.env.example` still says Hedera is not supported. This page describes 0.2.1 with core 3.0.0.
+The registrar flow above is the only creation path the Hedera client implements. `POST /v1/services` and `POST /v1/dids` create DIDs without a signed creation request, and the client rejects that path. With `DID_METHOD=hedera`, plan on anchoring agent DIDs only.
 :::
 
 ## Why anchor a DID
 
 With `did:web`, the verifier reads the DID subject's own domain for its public key. With `did:hedera`, it reads a public Hedera mirror node instead, so **the domain that issued the DID is never contacted** to resolve it.
 
-Be precise about what that buys. Verification is still a call to a HelixID API (`POST /v1/vp/verify`) that the verifier chooses and trusts, and that API still makes network requests: to the mirror node for the DID document, and to the status list URL for revocation. What is removed is the dependency on the issuer's web host being up and honest about its key. See [what verification does and does not depend on](../concepts/offline-verification.md).
+Be precise about what that buys. Whoever resolves the DID still makes network requests: to the mirror node for the DID document, and to the status list URL for revocation. What is removed is the dependency on the issuer's web host being up and honest about its key. See [what verification does and does not depend on](../concepts/offline-verification.md).
 
 ## Resolution
 
@@ -102,6 +100,10 @@ import {
 | `anchorDidHedera(options)` | Registers a new `did:hedera` identity through the Hiero DID registrar. Returns `{ did, topicId, transactionId, didDocument }`. Paid. |
 | `publishStatusListToHCS(statusListVC, options)` | Publishes an already-signed status list credential to an HCS topic. Paid. |
 | `HieroHederaClient` | The client `@helixid/core` constructs when `DID_METHOD=hedera`. |
+
+Types: `HederaAnchorOptions`, `HederaPublishOptions`, `HederaDIDCreationRequest`, `HederaDIDCreationResult`, `HederaMessage`, `HederaTransactionResult`, `IHederaClient`.
+
+The package reads no environment variables itself: the operator id, key and network are passed in, by core's configuration or by the CLI and MCP server.
 
 `anchorDidHedera` takes:
 

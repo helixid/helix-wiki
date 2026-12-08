@@ -3,12 +3,12 @@ id: sdk-py
 title: "helixid-sdk-py"
 sidebar_label: Python SDK
 sidebar_position: 2
-description: The HelixID Python SDK — HelixClient, verify_vp, SessionManager, VP transport helpers, and the LangChain, CrewAI and MCP middleware packages.
+description: The HelixID Python SDK — signers, the per-request proof, the MCP client transport, consent, hand-offs, HelixClient, the helix CLI, and the LangChain, CrewAI and MCP middleware packages.
 ---
 
 # `helixid-sdk-py`
 
-The Python SDK. One distribution, four import packages. Install it in the agent (to request presentations) and in the verifier (to check them). This page describes version 2.1.0.
+The Python SDK. One distribution, four import packages. Install it in the agent, to sign each request, and in the service, to verify it. This page describes version 5.0.0.
 
 ```bash
 pip install helixid-sdk-py
@@ -19,25 +19,184 @@ pip install helixid-sdk-py
 | `pip install helixid-sdk-py` | `helix_sdk` (depends on `pynacl`, `cryptography`, `requests`) | 3.9+ |
 | `pip install "helixid-sdk-py[langchain]"` | `langchain-core>=0.3` for `helix_langchain` | 3.10+ |
 | `pip install "helixid-sdk-py[crewai]"` | `crewai>=1.0` for `helix_crewai` | 3.10+ |
-| `pip install "helixid-sdk-py[mcp-middleware]"` | `mcp>=1.9,<2` (the MCP Python SDK) | 3.10+ |
-| `pip install "helixid-sdk-py[all]"` | All three of the above | 3.10+ |
+| `pip install "helixid-sdk-py[mcp-middleware]"` | `mcp>=2.3,<3` (the MCP Python SDK 2.x) and `jsonschema>=4.18`, for `helix_mcp_middleware` and `helix_transport` | 3.10+ |
+| `pip install "helixid-sdk-py[redis]"` | `redis>=5.0`, for `KYAOS_NONCE_STORE=redis` | 3.9+ |
+| `pip install "helixid-sdk-py[dynamo]"` | `boto3>=1.28`, for `KYAOS_NONCE_STORE=dynamo` | 3.9+ |
+| `pip install "helixid-sdk-py[all]"` | All of the above | 3.10+ |
 
 :::note[The extras need Python 3.10]
-The base package supports Python 3.9. Each extra's dependency carries a `python_version >= '3.10'` marker, so on 3.9 the extra installs nothing and importing `helix_langchain` or `helix_crewai` raises `ImportError`.
+The base package supports Python 3.9 (`requires-python = ">=3.9"`). The `mcp`, `langchain-core` and `crewai` dependencies carry a `python_version >= '3.10'` marker, so on 3.9 those extras install nothing: `helix_langchain`, `helix_crewai`, `helix_transport` and the MCP gate need 3.10. Importing `helix_langchain` or `helix_crewai` without its dependency raises `ImportError`.
 :::
 
 | Import package | Purpose |
 | --- | --- |
-| `helix_sdk` | `HelixClient`, `verify_vp`, scope checks, `SessionManager`, VP transport helpers, errors. |
+| `helix_sdk` | The signers, the request proof (`kyaos`), the signing transport, consent, hand-offs, the registry client, the verifier, `HelixClient`, `SessionManager`, errors, and the `helix` command. |
 | `helix_langchain` | LangChain tool wrapper and scope filter. |
 | `helix_crewai` | CrewAI tool wrapper and scope filter. See [CrewAI](../integrations/crewai.md). |
-| `helix_mcp_middleware` | Gate for MCP servers: HelixID VPs or OAuth bearer tokens, per-tool scopes, audit. |
+| `helix_mcp_middleware` | The gate for MCP servers: HelixID agents or OAuth bearer tokens, per-tool scopes, audit. |
 
-The SDK is synchronous (built on `requests`). Agents hold no keys: onboarding, signing a presentation and delegating are all API calls. There is no Python CLI; use the CLI from the JavaScript SDK.
+The SDK is synchronous (built on `requests`); the MCP transport and `HelixMcpGate` are async. It mirrors [`@helixid/sdk-js`](./sdk-js.md): same names in snake case, same wire format.
+
+:::note[No connections in Python]
+The Python SDK has no connections client. Linking a user's upstream account (GitHub) through Helix, and the `list_connections` / `disconnect_connection` tools, exist only in [`@helixid/sdk-js`](./sdk-js.md#upstream-accounts-kyaosconnections) (`kyaos.connections`).
+:::
+
+## The model: the agent signs each request
+
+An agent is its passport (its DID), its base visas (capability attestations, `CapabilityAttestationCredential`: one per scope, signed by the agent's account, the controller named in its DID document) and the service visas (grants, `DelegationCredential`) given to it. There is no identity credential. The base visas are published on the agent's Entity Card (`card.json`), which its DID document points to. The agent does not send them.
+
+For each call, the agent signs a **request proof** with its key and puts it in the MCP request's `_meta["org.kya-os/request-proof"]`. When it acts for a user or another agent, the delegation chain rides in `_meta["org.kya-os/delegation-chain"]`. The service verifies both in its own process and reads the agent's card itself.
+
+## Signers
+
+A signer is whatever holds the agent's key, or reaches it. Application code is the same for both kinds. Only the line that builds the signer differs.
+
+### `HelixCustodialSigner` — Helix-held key (default)
+
+HelixID keeps the key. The signer holds no key: each signature calls `POST /v1/agents/{did}/sign` and checks that a 64-byte signature with the expected `kid` comes back.
+
+```python
+from helix_sdk import HelixCustodialSigner
+
+# Reads HELIX_AGENT_DID and HELIX_API_KEY; signs at https://api.helixid.dev.
+signer = HelixCustodialSigner()
+```
+
+The constructor is `HelixCustodialSigner(did=None, api_url=None, kid=None, subject="agent", admin_api_key=None, api_key=None, http=None, client=None, env=None)`.
+
+| Argument | Default |
+| --- | --- |
+| `did` | `HELIX_AGENT_DID` from `env`. |
+| `api_key` | `HELIX_API_KEY` from `env`. It raises when there is no key, admin key or client. A key is tied to one agent: it can only sign for that agent. |
+| `admin_api_key` | None. Self-hosted server: the admin key, in place of `api_key`. |
+| `api_url` | `HELIX_API_URL` from `env`, else `https://api.helixid.dev`. |
+| `kid` | `key-1` (for a `did:key`, its multibase value). |
+| `subject` | `agent`. Also `service` or `owner`. |
+| `env` | `os.environ`. |
+
+### `EnvSigner` — own key
+
+The agent holds its key. The signer reads it from an environment variable at each signature and never keeps it.
+
+```python
+from helix_sdk import EnvSigner
+
+# Reads HELIX_AGENT_DID and HELIX_SIGNING_KEY, and finds the key's id in the DID document.
+signer = EnvSigner.from_env()
+```
+
+The constructor is `EnvSigner(did=None, kid=None, env_var="HELIX_SIGNING_KEY", env=None)`. `did` defaults to `HELIX_AGENT_DID`; `kid` to `key-1` (for a `did:key`, its multibase value). `EnvSigner.from_env(*, env_var, env, did, resolve_did)` works out the public key, reads the agent's published DID document once and takes the `kid` of the matching key; it raises `ValueError` when there is none. Unlike the JavaScript SDK, `helix_sdk.EnvSigner` and `helix_sdk.kyaos.EnvSigner` are the same class.
+
+### Environment variables
+
+| Variable | Read by | Meaning |
+| --- | --- | --- |
+| `HELIX_AGENT_DID` | both signers, `helix_transport` | The agent's DID, when `did` is not passed. |
+| `HELIX_SIGNING_KEY` | `EnvSigner`, `helix_transport` | The agent's own Ed25519 private key (raw 32-byte hex or PKCS8 seed hex). |
+| `HELIX_API_KEY` | `HelixCustodialSigner`, `helix_transport`, the gate's audit, `helix custody take` | The agent's (or service's) API key. |
+| `HELIX_API_URL` | `HelixCustodialSigner`, the gate's audit, `helix` | Where the Helix-held key signs (default `https://api.helixid.dev`). `HelixClient` does not read it. |
+
+## The `helix` command
+
+An agent that holds its own key is enrolled with `helix init`. The package installs a `helix` console script (renamed from `helix-custody` in 4.0.0) with the same commands and options as the JavaScript [`helix`](./cli.md#onboarding-an-agent-that-holds-its-own-key) for custody. It also runs as `python -m helix_sdk.custody`.
+
+| Command | Flags |
+| --- | --- |
+| `helix init` | `--token` and `--out` (required), `--api-url`, `--did`, `--kid` (default `key-1`), `--no-activate`, `--env-var`, `--json` |
+| `helix activate` | `--token`, `--out`, `--api-url`, `--json` |
+| `helix custody take` (alias `helix take`) | `--did`, `--out` (required), `--api-url`, `--api-key` (default `$HELIX_API_KEY`), `--admin-key` (default `$HELIX_ADMIN_API_KEY`), `--subject agent\|service\|owner` (default `agent`), `--overlap`, `--json` |
+
+`--api-url` defaults to `$HELIX_API_URL`, else `$API_BASE_URL`, else `http://localhost:3000`. On the hosted API, `helix custody take` needs the agent's own API key: a service or owner key is refused. `helix init` writes `did.json`, `card.json`, `signing-key.env` (mode 0600, holding `HELIX_AGENT_DID` and `HELIX_SIGNING_KEY`) and `helix-agent.json`. The exit code is 0 when the command ran (also when the agent still waits for its documents), 1 with the error on stderr. The same steps are the functions `helix_init`, `activate_agent` and `change_to_self_custody`.
+
+The DID, wallet, status-list and credential commands of the JavaScript CLI have no Python equivalent.
+
+## The request proof
+
+```python
+import requests
+from helix_sdk import kyaos
+
+request = kyaos.with_request_proof(
+    {"name": "lookup_order", "arguments": {"orderId": "ORD-1001"}},
+    signer,
+    audience="did:web:orders.example.com",
+)
+
+requests.post(
+    "https://orders.example.com/mcp",
+    headers={"accept": "application/json, text/event-stream"},
+    json={"jsonrpc": "2.0", "id": 1, **request},
+)
+```
+
+`with_request_proof(call, signer, *, audience, chain=None, cnf_jkt=None, now_ms=None, ttl_seconds=60, nonce=None)` takes a tool call (`{"name", "arguments"}`) or a JSON-RPC request (`{"method", "params"}`) and returns `{"method", "params"}` with the proof at `params["_meta"]["org.kya-os/request-proof"]` (and the chain at `params["_meta"]["org.kya-os/delegation-chain"]`). Other `_meta` members are kept. The call is a normal MCP JSON-RPC `tools/call`, POSTed to the service's `/mcp`.
+
+| Argument | Purpose |
+| --- | --- |
+| `audience` | The service's DID. Required. The proof is valid at that service only. |
+| `chain` | The service visas the agent acts under: the delegation chain, root to leaf, at most 10 service visas. Leave it out when the agent acts on its own base visas. |
+| `cnf_jkt` | The RFC 7638 thumbprint of the key an access token is bound to. |
+| `ttl_seconds` | 1 to 60. Default 60. |
+
+A proof is bound to one request body and one service. It carries a nonce and lives 60 seconds at most. Sign a fresh one for every call; the verifier refuses a proof it has already seen.
+
+`kyaos.mint_request_proof()` returns the proof alone and `kyaos.attach_chain(hops)` the `_meta` member that carries a chain.
+
+## The signing transport for the MCP client
+
+```python
+from mcp import Client
+from helix_sdk import helix_transport
+
+async with Client(helix_transport("https://orders.example/mcp", user="ada")) as client:
+    result = await client.call_tool("lookup_order", {"orderId": "o-1"})
+```
+
+`helix_transport(url, **options)` is an MCP client transport, so it also works with a `ClientSession`. It needs the `mcp-middleware` extra.
+
+- **Signer.** Default from the environment: `HELIX_SIGNING_KEY` set → `EnvSigner.from_env()`; else `HELIX_API_KEY` set → `HelixCustodialSigner()`; else it raises.
+- **Service DID.** Read from the service's `/.well-known/mcp`. Pass `service_did` to skip that.
+- **Signed answers.** When the service says it signs its answers, an answer whose signature does not hold is a JSON-RPC error (code `-32603`). `require_signed_answers` overrides.
+- **Consent.** The call returns a normal tool result asking the user to open the link and approve, then ask again. The next call carries the service visa. The user label option is `user` (passed on as `call_with_consent(user=...)`); without one, a service that asks for consent makes the call fail with `for_user_required`.
+
+Other options: `grants`, `on_authorization_required`, `resolve_did`, `env`, `headers`, `http`, `on_error`, `clock`, `timeout` (default 30 s).
+
+## Acting for a user: `kyaos.consent`
+
+A service that needs a user's consent answers with `needs_authorization`: a link to the service's own login and consent page and a single-use resume token. The user signs in there, is sent to Helix's consent page, picks a duration and which of the requested scopes to keep, and signs one service visa with their own key. A service visa is never renewed.
+
+```python
+result = kyaos.consent.call_with_consent(
+    {"name": "place_order", "arguments": {"item": "tea"}},
+    signer=signer,
+    service_did="did:web:orders.example.com",
+    send=send,                # sends one signed tools/call, returns the JSON-RPC result; raises with .status on a refusal
+    resolve_did=resolve_did,  # resolves the service's DID document
+    for_user="ada",           # your own label for the user
+    on_authorization_required=lambda prompt: print(f"Open {prompt.authorization_url} to allow this"),
+)
+```
+
+`call_with_consent(call, *, signer, service_did, send, resolve_did, grants=None, for_user=None, user=None, on_authorization_required=None, wait_for_user=True, timeout_seconds=300.0, interval_seconds=1.0, http=None, sleep=time.sleep, clock=None)` returns `CalledWithConsent(status="ok")` or, with `wait_for_user=False`, `AuthorizationRequired(status="authorization_required", authorization_url, scopes, expires_at, message, helix_consent)`.
+
+- `for_user` (older name `user`) is required once the service asks for consent; without it the call raises `ConsentFlowError` with reason `for_user_required`.
+- It checks the service's signature on the challenge, and that the Helix the challenge names is one the service's DID document names (`helix_url_mismatch` otherwise).
+- It reads back a service visa the user already gave, filed at Helix under the `for_user` label, so a restart needs no new prompt.
+- A 401 or 403 with a held service visa drops the service visa and retries once without it.
+
+`ConsentGrants` is the in-memory cache, per service and user; nothing is written to disk. Lower-level helpers mirror the JavaScript SDK: `find_consent_grants`, `find_filed_consent_grants`, `find_challenge_consent`, `await_challenge_consent`, `list_consent_grants`, `withdraw_consent`, and on the service side `create_consent_request`, `sign_consent_pass` (120 s at most) and `consent_page_url`.
+
+`kyaos.handle_needs_authorization()` checks a `needs_authorization` answer before the link is shown to anyone, and `kyaos.retry_with_resume()` sends a retry with the resume token (`_kyaos_resume`) and the service visa (`_kyaos_delegation`).
+
+## Hand-offs and the registry
+
+`kyaos.hand_off(helix_url, signer, invoker, scopes, *, chain=None, service_did=None, valid_until=None, caveats=None, sign_own_list=None, http=None, resolve_card=None, check_depth=True, now=None)` signs a service visa for another agent with the agent's own signer and has Helix keep a copy. It returns `{"link", "chain"}`. It checks the `maxDelegationDepth` limits first. `service_did` is required without `chain`; `valid_until` defaults to the parent service visa's end, or one hour for a hand-off of the agent's own. A refusal raises `HandOffError` with `step` (`depth`, `entry`, `list`, `copy`).
+
+`kyaos.registry.create_registry_client()` returns a client with `find_agents(q)`, `lookup(did)` and `resolve(url, expected_did=None)` (checks a service's DID from its `/.well-known/mcp`). `kyaos.registry.publish(signer, helix_url=None)` registers a discoverable agent that holds its own key.
 
 ## `HelixClient`
 
-Every method is an HTTP call to a HelixID API. API errors are raised as typed `HelixError` subclasses with `code`, `message` and `http_status`.
+`HelixClient` is a typed client for the HelixID API's management routes. API errors are raised as typed `HelixError` subclasses with `code`, `message` and `http_status`.
 
 ```python
 import os
@@ -52,135 +211,33 @@ The constructor is `HelixClient(base_url=None, admin_api_key=None, api_key=None)
 | --- | --- |
 | `HelixClient()` | SDK-only. Every API method raises `SDKOnlyModeNoAPIError`. |
 | `HelixClient(base_url)` | A self-hosted HelixID API, unauthenticated routes only. |
-| `HelixClient(base_url, admin_api_key=...)` | Self-hosted, with the admin key sent as `x-admin-api-key`. Needed for signing, delegation, issuance and revocation. |
-| `HelixClient(api_key=...)` | An account API key for a hosted HelixID API, sent as a bearer token. `base_url` defaults to the hosted API when omitted; pass it to override. |
+| `HelixClient(base_url, admin_api_key=...)` | Self-hosted, with the admin key sent as `x-admin-api-key`. |
+| `HelixClient(api_key=...)` | An API key for the hosted HelixID API, sent as a bearer token. `base_url` defaults to `https://api.helixid.dev` when omitted; pass it to override. A hosted API key authorizes none of the management methods (`403 API_KEY_NOT_ALLOWED`); only the routes that need no key work. |
 
 `HELIX_API_URL` is not read from the environment (since 1.0.0); pass the URL yourself.
 
-### Agents
-
 | Method | Purpose |
 | --- | --- |
-| `onboard_agent(enrollment_token, domains=None)` | `POST /v1/onboard`. The server generates and keeps the agent's key. Returns `{agentDid, vcId}`. |
-| `sign_vp(did, target_service, user_did=None)` | `POST /v1/agents/:did/vp`. Returns the signed VP. `target_service` is the service's DID. |
-| `delegate_authority(did, to, scopes, expires_in, vc_id=None, revoke_existing=False)` | `POST /v1/agents/:did/delegate`. Returns the delegated credential. |
-
-The enrollment token must already exist. It is created by the agent's owner with `POST /v1/enrollment-tokens`; the SDK has no method for it.
-
-```python
-onboarding = client.onboard_agent(enrollment_token, ["https://agent.example.com"])
-agent_did = onboarding["agentDid"]
-
-vp = client.sign_vp(agent_did, service_did)                          # agent acting as itself
-vp = client.sign_vp(agent_did, service_did, user_did="did:web:user.example.com")  # on a user's behalf
-```
-
-The server picks the credentials. A presentation carries every active `HelixAgentCredential` the agent holds, its own and any delegated to it. With `user_did`, the server also attaches every active `DelegationGrantCredential` that service issued to this agent for that user; if there is none, the call raises an error with code `CONSENT_GRANT_NOT_FOUND`.
-
-```python
-delegated_vc = client.delegate_authority(
-    agent_did,
-    to=sub_agent_did,
-    scopes=["orders:read"],
-    expires_in=3600,
-)
-```
-
-Delegating the same scopes again refreshes the earlier delegation; a different scope set stands beside it unless `revoke_existing=True`. `vc_id` pins which of the delegator's active credentials to delegate from. See [Delegation](../concepts/delegation.md).
-
-### Services and consent grants
-
-| Method | Purpose |
-| --- | --- |
-| `create_service(service_name, display_name, verified_domain, api_endpoint=None)` | `POST /v1/services`. Enrolls a service on a self-hosted server (admin key). Returns `{serviceDid, serviceName}`. |
-| `get_agent_scopes(service_did, agent_did)` | `GET /v1/service-delegation-grants/agent-scopes`. The scopes the agent holds as itself, for the consent screen. Returns `{"agentDid": ..., "scopes": [...]}`. |
-| `issue_service_delegation_grant(service_did, agent_did, user_did, scopes, durability="standing", revoke_existing=False, allow_delegation=None)` | `POST /v1/service-delegation-grants`. Returns the grant credential. |
-| `register_vc(vc)` | `POST /v1/vcs/register`. Registers a grant signed outside the platform (legacy path). Returns `{vcId, alreadyRegistered}`. |
-
-```python
-offered = client.get_agent_scopes(service_did, agent_did)["scopes"]
-
-grant = client.issue_service_delegation_grant(
-    service_did,
-    agent_did,
-    user_did="did:web:user.example.com",
-    scopes=["orders:read"],
-    durability="session",
-)
-```
-
-HelixID builds the `DelegationGrantCredential`, signs it with the service's key that it holds, and stores it with a revocable status entry. `scopes` may only contain scopes the agent was onboarded with. `allow_delegation` says whether the consent also covers agents this agent delegates to; left as `None`, the grant carries no flag, which verifiers treat as allowed. The caller does not need to keep the returned credential: `sign_vp()` finds every active grant for the user, agent and service. Revoke one with `revoke_vc()`. See [Two-Issuer Model](../concepts/two-issuer-model.md).
-
-### Verification and sessions
-
-| Method | Purpose |
-| --- | --- |
-| `verify_vp(vp, expected_target_service=None, allow_self_signed=None)` | `POST /v1/vp/verify`. Returns the verification result. |
-| `fetch_session_public_key()` | `GET /v1/sessions/public-key`. Returns the public key hex for API-issued session JWTs. |
-| `verify_session_token(token, public_key_hex)` | Verify an API-issued session JWT against that key. |
-| `request_user_challenge(user_did)` | `POST /v1/challenges` with purpose `user_verification`. |
-| `verify_user_challenge(challenge_id, signature)` | `POST /v1/challenges/:id/verify`. |
-
-### DIDs, credentials, status lists, audit
-
-| Method | Purpose |
-| --- | --- |
-| `create_did(subject_type, domains=None)` | Generate a keypair locally and call `POST /v1/dids`. Returns `did`, `didDocument`, `hederaTransactionId`, `keyPair`. |
+| `create_did(subject_type, domains=None)` | Generate a keypair locally and call `POST /v1/dids`. Returns `did`, `didDocument`, `hederaTransactionId`, `keyPair`. Not used for agents. |
 | `resolve_did(did, live=False)` | Resolve a DID through the API. |
-| `add_service_endpoint(did, endpoint)` | Add a DID service endpoint. |
-| `remove_service_endpoint(did, endpoint_id)` | Remove a DID service endpoint. |
+| `add_service_endpoint(did, endpoint)` / `remove_service_endpoint(did, endpoint_id)` | Add or remove a DID service endpoint. |
 | `deactivate_did(did, reason)` | Deactivate a DID. |
-| `issue_vc(**options)` | `POST /v1/vcs`. `expiresInSeconds` defaults to `7_776_000` (90 days). |
+| `create_service(service_name, display_name, verified_domain, api_endpoint=None)` | Sends `POST /v1/services` with `serviceName`, `displayName` and `verifiedDomain`. **Does not work against core 6.x:** the route needs `name`, `domain` and `requiredScopes`, and answers `400 VALIDATION_ERROR`. Call the route directly with `{ name, domain, requiredScopes }` (see [HTTP API](./http-api.md)). |
+| `issue_vc(**options)` | `POST /v1/vcs`. `expiresInSeconds` defaults to 90 days. |
 | `get_vc(vc_id)` | Fetch VC details. |
 | `list_vcs(subject_did=None, status=None, limit=None)` | List VC summaries. |
 | `revoke_vc(vc_id)` | `POST /v1/vcs/:vcId/revoke`. |
-| `renew_vc(vc_id, privilege_scopes=None, expires_in_seconds=None)` | Renew a VC with optional overrides. |
+| `renew_vc(vc_id, privilege_scopes=None, expires_in_seconds=None)` | Renew a VC. The server renews only user credentials; base visas and service visas are refused. |
+| `register_vc(vc)` | `POST /v1/vcs/register`. Registers a credential signed outside the server. |
 | `check_vc_status(vc)` | Returns the status string from `GET /v1/vcs/:vcId/status`. |
 | `get_status_list(list_id)` | Fetch a status list credential. |
 | `create_status_list(**options)` | `POST /v1/status-list`. |
-| `get_audit_log(event_type=None, since=None, limit=None)` | List audit events. |
-| `record_consent_granted_audit(**entry)` | Best-effort `CONSENT_GRANTED` audit write. Never raises. |
+| `get_audit_log(event_type=None, since=None, limit=None, family=None, cursor=None)` | Read the audit log, one page at a time: `{"items", "nextCursor"}`. |
+| `onboard_agent(enrollment_token, domains=None)` | `POST /v1/onboard`, the legacy enrollment route: the server generates and holds the key. Returns `{agentDid, vcId}`. Create agents in the console or with `helix init` instead. |
+| `request_user_challenge(user_did)` / `verify_user_challenge(challenge_id, signature)` | Request and answer a user-verification challenge. |
+| `fetch_session_public_key()` / `verify_session_token(token, public_key_hex)` | Fetch the API's session public key, and verify a session token against it. |
 
-## `verify_vp`
-
-```python
-from helix_sdk import HelixClient, verify_vp, require_scope
-
-client = HelixClient(os.environ["HELIX_API_URL"])
-
-result = verify_vp(vp, client, expected_target_service=service_did)
-require_scope(result, "orders:read")
-```
-
-`verify_vp(vp, client, expected_target_service=None, allow_self_signed=None)` calls `client.verify_vp()`, which is a `POST /v1/vp/verify` request to the HelixID API the verifier chose. The SDK has no local verification path, so a `HelixClient` with a base URL is required. What verification avoids is a synchronous call to the *issuer* asking it to vouch for the request.
-
-| Option | Effect |
-| --- | --- |
-| `expected_target_service` | Reject a VP not bound to this service's DID. Always pass it. |
-| `allow_self_signed` | Accept self-issued credentials. Development only. |
-
-A credential that fails verification usually surfaces as a raised `HelixError` with a specific `code` (for example `VC_REVOKED`), not as `valid: False`. Handle both.
-
-The result is the API response as a `dict`, with the API's camelCase keys.
-
-| Key | Meaning |
-| --- | --- |
-| `valid` | Whether every cryptographic and validity check passed. Not authorization. |
-| `agentDid` | The presenting agent's DID. |
-| `privilegeScopes` | The agent credential's ceiling. |
-| `effectiveScopes` | **The enforcement field.** Computed by the verifier from the agent credentials and any consent grants in the VP. |
-| `vpId` | The presentation ID, for caller-managed replay protection. |
-| `delegationChain`, `targetService`, `verifiedAt` | The chain that was walked, the service the VP was bound to, and when it was checked. |
-| `userDid`, `session`, `warning`, `error` | Present when they apply. |
-
-| Helper | Purpose |
-| --- | --- |
-| `check_scope(result, required_scope)` | `True` when `required_scope` is in `result["effectiveScopes"]`. |
-| `require_scope(result, required_scope)` | Raises `InsufficientScopeError` (code `INSUFFICIENT_SCOPE`, status 403) otherwise. |
-
-:::warning[Two things the SDK leaves to you]
-**Replay protection** and **the scope requirement**. A VP is not single-use: it lives for five minutes and is bound to one target service, and neither the API nor the SDK tracks consumed `vpId`s. Track them in your own store if you need single use. See [Authorization & Scopes](../concepts/authorization-and-scopes.md).
-:::
+Service visas have no `HelixClient` method. A chain starts at user consent (`kyaos.consent`) or with a hand-off the agent signs itself (`kyaos.hand_off`). See [Delegation & Service Visas](../concepts/delegation.md).
 
 ## `SessionManager`
 
@@ -189,44 +246,17 @@ from helix_sdk import SessionManager
 
 sessions = SessionManager(secret=os.environ["JWT_SECRET"], ttl=600)
 
-token = sessions.issue(result["agentDid"], result["effectiveScopes"], result.get("delegationChain"))
+token = sessions.issue(agent_did, scopes)
 claims = sessions.verify(token)   # {"agentDid", "scopes", "delegationChain", "iat", "exp", "jti"}
 ```
 
-A verifier-owned session token, signed with HMAC (HS256) using a symmetric secret. Mint one after a successful `verify_vp()` so later calls from the same agent can skip re-verification until it expires. Nothing here talks to the API.
+A verifier-owned session token, signed with HMAC (HS256) using a symmetric secret. Nothing here talks to the API.
 
 - `SessionManager(secret, ttl)` raises `ValueError` when the secret is shorter than 16 characters or `ttl` is not a positive integer (seconds).
 - `issue(agent_did, scopes, delegation_chain=None)` returns the token.
 - `verify(token)` returns the claims and raises `ValueError` on a bad signature, an unsupported header or an expired token.
 
 Use this only when you control every verifier and can store and rotate the secret. A session outlives revocation checks for as long as its `ttl`, so keep it short.
-
-## VP transport
-
-A signed VP travels as base64url-encoded JSON. It never goes in tool arguments or a request body.
-
-| Export | Purpose |
-| --- | --- |
-| `HELIX_VP_HEADER` | `"X-Helix-VP"`. |
-| `HELIX_VP_META_KEY` | `"x-helix-vp"`, the key inside an MCP request's `params._meta`. |
-| `encode_helix_vp(vp)` | VP `dict` to base64url string. |
-| `decode_helix_vp(value)` | Base64url string to VP `dict`. Raises `VPInvalidStructureError` on bad input. |
-| `helix_vp_headers(vp)` | `{"X-Helix-VP": <encoded VP>}`, ready to pass as request headers. |
-| `read_helix_vp_header(headers)` | Read and decode the `X-Helix-VP` header (case-insensitive). `None` when absent. |
-| `read_helix_vp_meta(meta)` | Read and decode `_meta["x-helix-vp"]`. `None` when absent. |
-
-```python
-import requests
-from helix_sdk import helix_vp_headers, read_helix_vp_header
-
-requests.get(orders_url, headers=helix_vp_headers(vp))        # agent side
-
-vp = read_helix_vp_header(request.headers)                     # service side
-```
-
-:::note[`Authorization: HelixVP` in Python]
-The MCP middleware below also accepts `Authorization: HelixVP <vp>`. The `helix_sdk` helpers send and read the `X-Helix-VP` header only; to use the `Authorization` form outside the middleware, build the header with `encode_helix_vp()` and parse it with `decode_helix_vp()`.
-:::
 
 ## Local signing primitives
 
@@ -235,9 +265,8 @@ Agents do not use these. They remain for other actors that sign with their own k
 | Export | Purpose |
 | --- | --- |
 | `generate_key_pair()`, `derive_public_key()`, `sign_data()`, `verify_signature()`, `public_key_to_multibase()`, `multibase_to_public_key_hex()`, `KeyPair` | Ed25519 key and signature helpers. |
-| `VPBuilder(credentials, holder_did, target_service, user_did=None).sign(private_key_hex, verification_method_id)` | Build and sign a five-minute VP locally. Needs at least one `HelixAgentCredential`; anything else must be a `DelegationGrantCredential`. |
-| `AgentWallet`, `WalletCredential` | Encrypted key file and credential store. Not part of agent onboarding. |
-| `HelixError`, `map_api_error(body)`, `codes` | Error base class, API error mapping, and the error code constants. |
+| `AgentWallet`, `WalletCredential` | Encrypted key file and credential store. Not how agents hold identity. |
+| `HelixError`, `codes` | Error base class and the error code constants. |
 
 ## `helix_langchain`
 
@@ -247,31 +276,32 @@ pip install "helixid-sdk-py[langchain]"
 
 | Export | Purpose |
 | --- | --- |
-| `helix_id_tool_wrapper(tool, client, agent_did, target_service, user_did=None)` | Wrap a `langchain_core.tools.BaseTool`. Each call signs a fresh VP with `client.sign_vp()`, then runs the original tool's `_run` with its arguments unchanged. |
-| `current_helix_vp_headers()` | Inside a wrapped call: `{"X-Helix-VP": <encoded VP>}`. Outside one: `{}`. |
-| `filter_tools_by_scope(tools, client, agent_did)` | Drop tools whose required scope the agent does not hold. |
-| `HelixIDCallbackHandler(client, agent_did, target_service, user_did=None)` | A callback handler kept for observability. It attaches no VP. |
+| `helix_id_tool_wrapper(tool, *, signer, audience, chain=None, cnf_jkt=None)` | Wrap a `langchain_core.tools.BaseTool`. `chain` may be a list or a callable read at every call. While the wrapped tool runs, the requests it sends can be signed with `sign_current_request()`. The tool's arguments are unchanged. |
+| `sign_current_request(call)` | Inside a wrapped call: returns the MCP request with a fresh request proof (and the chain) in `params["_meta"]`. Raises outside a wrapped call. |
+| `filter_tools_by_scope(tools, client, agent_did)` | Drop tools whose required scope the agent does not hold. Reads the scopes of the first active credential `client.list_vcs(subject_did=agent_did, status="active")` returns. |
+| `HelixIDCallbackHandler` | A callback handler kept for observability. It signs nothing. |
 
 ```python
 import requests
 from langchain_core.tools import tool
-from helix_langchain import helix_id_tool_wrapper, current_helix_vp_headers
+from helix_langchain import helix_id_tool_wrapper, sign_current_request
 
 @tool
 def lookup_order(order_id: str) -> str:
     """Look up an order by id."""
-    res = requests.get(f"{ORDERS_API}/orders/{order_id}", headers=current_helix_vp_headers())
+    request = sign_current_request({"name": "lookup_order", "arguments": {"orderId": order_id}})
+    res = requests.post(MCP_URL, json={"jsonrpc": "2.0", "id": 1, **request})
     return res.text
 
-protected = helix_id_tool_wrapper(lookup_order, client, agent_did, service_did)
+protected = helix_id_tool_wrapper(lookup_order, signer=signer, audience=service_did)
 ```
 
-The VP is held in a context variable for the duration of the call, so it stays out of the tool's input and out of the model's view.
+The signer is held in a context variable for the duration of the call, so nothing about identity appears in the tool's input or in the model's view.
 
-`filter_tools_by_scope` reads the required scope from `tool.metadata["requiredScope"]` (or `"required_scope"`), then from a `required_scope` attribute. A tool with neither is kept. The agent's scopes come from one `list_vcs(subject_did=agent_did, status="active")` call.
+`filter_tools_by_scope` reads the required scope from `tool.metadata["requiredScope"]` (or `"required_scope"`), then from a `required_scope` attribute. A tool with neither is kept.
 
 :::note[Filter first, then wrap]
-The wrapper copies the tool's `name`, `description` and `args_schema` only. Run `filter_tools_by_scope` on the original tools and wrap what is left; a wrapped tool no longer carries the scope metadata, so the filter would keep it. Filtering is a convenience for the model, not a security boundary: the service still verifies the VP and enforces scopes.
+The wrapper copies the tool's `name`, `description` and `args_schema` only. Run `filter_tools_by_scope` on the original tools and wrap what is left; a wrapped tool no longer carries the scope metadata, so the filter would keep it. Filtering is a convenience for the model, not a security boundary: the service still verifies each request and enforces scopes.
 :::
 
 ## `helix_mcp_middleware`
@@ -280,113 +310,116 @@ The wrapper copies the tool's `name`, `description` and `args_schema` only. Run 
 pip install "helixid-sdk-py[mcp-middleware]"
 ```
 
-A gate for MCP servers. Call it for every incoming tool call. It identifies the caller, checks the tool's scopes, records the decision, and returns the call or raises. Tool arguments are never read.
+The gate for MCP servers. It identifies the caller, checks the tool's scopes, records the decision, and lets the call through or refuses it. Tool arguments are never read for credentials.
 
-| Export | Purpose |
-| --- | --- |
-| `helixid_mcp_middleware(options)` | Returns a sync gate: `gate(tool_call) -> tool_call`. |
-| `async_helixid_mcp_middleware(options)` | The same gate as a coroutine. The blocking check runs in a worker thread; `validate_oauth_token`, `audit_sink` and `on_audit_error` may be sync or async. |
-| `attach_helix_vp(tool_call, options)` | Client side: sign a VP and put it in the call's `_meta["x-helix-vp"]`. |
+### `HelixMcpGate` — the one-line gate
+
+`HelixMcpGate` is an ASGI middleware in front of the MCP Streamable HTTP app. It has the same options as `helixMcpGate` in [`@helixid/mcp-middleware`](./mcp.md), in snake case.
 
 ```python
-from helix_sdk import HelixClient
-from helix_mcp_middleware import MCPMiddlewareOptions, async_helixid_mcp_middleware
+from helix_mcp_middleware import HelixMcpGate, LocalVerifierOptions
 
-gate = async_helixid_mcp_middleware(MCPMiddlewareOptions(
-    client=HelixClient(os.environ["HELIX_API_URL"]),
-    expected_target_service=os.environ["SERVICE_DID"],
+app = HelixMcpGate(
+    mcp_app,  # the MCP Streamable HTTP app
+    resource="https://orders.example.com/mcp",
+    verifier=LocalVerifierOptions(service_did="did:web:orders.example.com"),
     tool_scopes={
         "lookup_order": ["orders:read"],
         "refund_order": ["orders:admin"],
     },
-))
-
-await gate({
-    "name": params["name"],
-    "input": params.get("arguments", {}),
-    "_meta": params.get("_meta"),
-    "headers": request.headers,
-})
+)
 ```
 
-A tool call is a `dict` with `name` and `input`, plus `_meta` (the MCP request's `params._meta`) and, over HTTP, `headers`.
+On Starlette or FastAPI, use `app.add_middleware(HelixMcpGate, resource=..., ...)`.
+
+The gate verifies in the service's own process. The verifier resolves the agent's DID document and card, and checks the proof, the base visas and revocation status locally. The HelixID API is not asked per call.
+
+| Option | Effect |
+| --- | --- |
+| `resource` | This server's MCP endpoint URL (required). Its path is gated, and the RFC 9728 metadata and `/.well-known/mcp` are served for it. |
+| `verifier` | How agents' request proofs are verified: `LocalVerifierOptions(service_did=...)` or a `LocalVerifier` from `create_local_verifier()`. Not needed for an OAuth-only server. |
+| `open_methods` | Methods that need no credential. Default `("initialize", "notifications/initialized", "tools/list")`. `[]` opens nothing. |
+| `resource_scopes`, `prompt_scopes` | Per-resource and per-prompt scopes, deny by default. |
+| `minimum_level` | The lowest Card level a call must reach. Default `L3`; `l3_minus_satisfies_l3` defaults to `True`. Per tool through `tools`. |
+| `tool_scopes` | Per-tool required scopes. Deny by default: a tool that is not a key is refused with `TOOL_NOT_PERMITTED`. An empty list allows any verified caller. |
+| `tools` | Per-tool settings. `{"refund_order": {"require_delegation": True}}` makes that tool need a service visa: an agent's own base visas are not enough. |
+| `needs_authorization` | Answers a call whose service visa is missing with `needs_authorization` and a consent link, and verifies the retry that carries the resume token. Built with `create_needs_authorization(NeedsAuthorizationOptions(...))` (resume tokens are single use and live 600 s by default) and, for consent that starts at the service's own login, `create_service_login_consent(...)`. |
+| `kyaos` | The KYA-OS runtime from `create_kyaos(KyaOsOptions(signer=...))`: signs the service's answers and adds the handshake tool. |
+| `audit` | Left out, the gate builds its own audit (below). A dict or `GateAuditSettings` changes settings; `False` turns it off. |
+| `well_known` | `/.well-known/mcp`, on whenever the DID is known. `False` turns it off. |
+| `max_body_bytes`, `trust_proxy` | Default 1,000,000 and `False`. |
+| `oauth` | One `OAuthIssuerOptions` or a list. Mutually exclusive with `validate_oauth_token`. |
+| `validate_oauth_token` | Your own bearer validation. Return an `AuthResult` or a dict with `sub` and `scopes`; raise to reject. |
+
+The full option list is in the package README.
+
+#### Verifier defaults
+
+The gate's `LocalVerifierOptions` and the SDK's core verifier (`helix_sdk.verifier`, also `kyaos.verifier`) have different defaults:
+
+| Setting | `LocalVerifierOptions` (the gate) | `helix_sdk.verifier.VerifierOptions` |
+| --- | --- | --- |
+| `allow_own_authority` | `True`: an agent with no chain and no `responsibleParty` on its card gets the scopes of its base visas that are in the catalog. A tool with `require_delegation` still needs a chain. | `False` |
+| `require_link_origin` | `True`: every service visa must carry `onBehalfOf` and `issuerType`. Pass `False` to read chains made before 4.0.0. | `False` |
+| `trusted_issuers` | `"*"` | `"*"` (a seam) |
+| `max_chain_length`, `skew_seconds`, `max_clock_skew_ms` | 10, 5, 120,000 | 10, 5, 120,000 |
+
+The gate's other defaults: an in-memory nonce store (or the one `KYAOS_NONCE_STORE` names), a resolution fetch that allows only https to public addresses (5 s, 1 MiB), and a status cache with a 300 s TTL. The HelixID API is never asked per call.
+
+`helixid_mcp_middleware(options)` and `async_helixid_mcp_middleware(options)` are the same check without the HTTP layer, for hosts that wire it in themselves. They take an `MCPMiddlewareOptions`.
 
 ### Credentials
 
 | Where | Credential |
 | --- | --- |
-| `Authorization: HelixVP <vp>` | HelixID VP |
-| `X-Helix-VP: <vp>` (legacy header) | HelixID VP |
-| `params._meta["x-helix-vp"]` (any transport, including stdio) | HelixID VP |
+| `params._meta` of the MCP request (any transport, including stdio) | A HelixID agent's request proof, and its chain of service visas when it carries one |
 | `Authorization: Bearer <token>` | OAuth access token |
 
-Ambiguity is rejected, not resolved: two different VPs, two `Authorization` headers, or a VP together with a bearer token raise `CREDENTIAL_CONFLICT`. `extract_credential(headers=None, meta=None)` exposes this lookup and returns an `ExtractedCredential` (`kind` is `"vp"` or `"oauth"`) or `None`.
+Ambiguity is rejected, not resolved: two `Authorization` headers raise `CREDENTIAL_CONFLICT`.
 
-A VP is verified with `verify_vp()`, so the gate makes one call to the HelixID API per tool call. The caller's scopes are the result's `effectiveScopes`.
+### Audit
 
-### `MCPMiddlewareOptions`
+The gate sends audit by itself. There is no audit set-up step. It needs `HELIX_API_KEY` in the service's environment: this service's API key, tied to this service.
 
-| Option | Default | Effect |
-| --- | --- | --- |
-| `client` | `None` | The `HelixClient` used to verify VPs. Not needed for an OAuth-only server. |
-| `expected_target_service` | `None` | This server's DID. A VP signed for another service is rejected. |
-| `tool_scopes` | `None` | Per-tool required scopes. Deny by default: a tool that is not a key is rejected with `TOOL_NOT_PERMITTED`. An empty list allows any authenticated caller. |
-| `required_scopes` | `[]` | Applied to every tool when `tool_scopes` is not set. |
-| `allow_self_signed` | `False` | Passed to `verify_vp()`. Development only. |
-| `oauth` | `None` | One `OAuthIssuerOptions` or a list. Mutually exclusive with `validate_oauth_token`. |
-| `validate_oauth_token` | `None` | Your own bearer validation. Return an `AuthResult` or a dict with `sub` and `scopes`; raise to reject. |
-| `audit_sink` | `None` | Receives an event for every decision about an identified caller. |
-| `on_audit_error` | `None` | Called when `audit_sink` raises. An audit failure never blocks a tool call. |
-| `service_did` | `None` | Included in audit events. Defaults to `expected_target_service`. |
+It sends to `https://api.helixid.dev` (`DEFAULT_HELIX_API_URL` replaces that address for local testing), and also to `HELIX_API_URL` when that is set to a different address, such as a self-hosted HelixID server. At startup the gate prints `HelixID: audit OK`, or the exact reason it is not; without `HELIX_API_KEY` or a service DID, audit is off and the reason is printed.
 
-The sync gate refuses async callbacks with a `ValueError`; use `async_helixid_mcp_middleware` for those.
+Delivery is `best-effort` by default: a failed write logs a warning (at most once per 30 s) and the tool call still runs. `audit={"delivery": "required"}` fails closed instead; `buffered` is the third mode. `GateAuditSettings` also takes `include_tool_names` (default `False`), `outbox_dir`, `startup_check` (default `True`).
+
+### Stores
+
+| Variable | Effect |
+| --- | --- |
+| `KYAOS_NONCE_STORE` | `memory` (default), `redis` or `dynamo`. A bad setting raises `NonceStoreConfigError`; a memory store with `ENV` or `NODE_ENV=production` logs a warning. |
+| `KYAOS_REDIS_URL`, `KYAOS_NONCE_KEY_PREFIX` | Redis URL (required for `redis`), key prefix (default `kyaos:nonce:`). Needs the `redis` extra. |
+| `KYAOS_DYNAMO_TABLE`, `KYAOS_DYNAMO_KEY_ATTRIBUTE`, `KYAOS_DYNAMO_TTL_ATTRIBUTE`, `KYAOS_DYNAMO_REGION`, `KYAOS_DYNAMO_ENDPOINT` | DynamoDB table (required for `dynamo`), key attribute (default `pk`), TTL attribute (default `expiresAt`). Needs the `dynamo` extra. |
+| `KYAOS_RESUME_KEY_PREFIX` | Resume tokens follow `KYAOS_NONCE_STORE`; with Redis this is their prefix (default `kyaos:resume:`). There is no DynamoDB resume-token store: with `dynamo`, resume tokens are kept in memory and a warning is logged. |
 
 ### Errors
 
 | Code | HTTP | Raised when |
 | --- | --- | --- |
-| `VP_MISSING` | 401 | No credential was sent. |
-| `VP_INVALID_STRUCTURE` | 401 | The VP is not base64url-encoded JSON. |
-| `VP_VERIFICATION_FAILED` | 401 | The API rejected the VP. |
+| `PROOF_MISSING` | 401 | No credential was sent. |
+| `PROOF_INVALID` | 401 | The request proof was refused. The error carries the verifier's reason codes. |
+| `PROOF_LEVEL_INSUFFICIENT` | 401 | The call verified below the tool's minimum Card level (`insufficient_user_authentication`). |
 | `OAUTH_TOKEN_INVALID` | 401 | The bearer token was rejected, or bearer tokens are not accepted. |
 | `CREDENTIAL_CONFLICT` | 400 | Ambiguous credentials. |
 | `INSUFFICIENT_SCOPE` | 403 | `ToolScopeError`, with `required_scope` and `required_scopes`. |
 | `TOOL_NOT_PERMITTED` | 403 | The tool is not in `tool_scopes`. |
+| `RESOURCE_NOT_PERMITTED`, `PROMPT_NOT_PERMITTED` | 403 | The resource or prompt is not in `resource_scopes` / `prompt_scopes`. |
+| `NEEDS_AUTHORIZATION` | 403 | The agent has no service visa that covers the tool. With the KYA-OS runtime (`kyaos`), the challenge is instead a tool result signed with outcome `needs_authorization`. |
+| `RESUME_REFUSED` | 403 | A retry's resume token or service visa was refused. |
+| `KYAOS_REJECTED` | 400 | A KYA-OS session id that is unknown, expired or another agent's. |
 
-`AuthorizationServerUnavailableError` means the authorization server could not be reached or gave an unusable answer. It is a server fault, not a bad credential.
-
-### `attach_helix_vp`
-
-```python
-from helix_mcp_middleware import AttachHelixVPOptions, attach_helix_vp
-
-call = attach_helix_vp(
-    {"name": "lookup_order", "input": {"orderId": "ORD-1001"}},
-    AttachHelixVPOptions(client=client, agent_did=agent_did, target_service=service_did),
-)
-# call["_meta"]["x-helix-vp"] holds the encoded VP; send it as the request's params._meta
-```
-
-`AttachHelixVPOptions` takes `client`, `agent_did`, `target_service` and an optional `user_did`.
-
-### Audit sink
-
-```python
-from helix_mcp_middleware import create_helix_audit_sink
-
-options.audit_sink = create_helix_audit_sink(api_url, api_key, service_did=service_did)
-```
-
-`create_helix_audit_sink(base_url, api_key, service_did=None, timeout_seconds=5.0, http=None)` returns a sink that posts each decision to `POST /v1/audit-log/events`, sending `api_key` as a bearer token. OAuth callers have no agent DID, so pass `service_did` when you accept bearer tokens.
-
-An event is a `dict` with `event` (`AUTHZ_GRANTED` or `AUTHZ_DENIED`), `result` (`allowed` or `denied`), `timestamp`, `authMethod` (`helixvp` or `oauth`), `effectiveScopes`, and when known `agentDid`, `oauthSubject`, `vpId`, `toolName`, `requiredScope`, `reason`, `serviceDid`. Any callable that takes that dict is a valid `audit_sink`.
+`AuthorizationServerUnavailableError` means the OAuth server could not be reached or gave an unusable answer. It is a server fault, not a bad credential.
 
 ### OAuth
 
 ```python
-from helix_mcp_middleware import MCPMiddlewareOptions, OAuthIssuerOptions
+from helix_mcp_middleware import HelixMcpGate, OAuthIssuerOptions
 
-options = MCPMiddlewareOptions(
+app = HelixMcpGate(
+    mcp_app,
+    resource="https://mcp.example.com/mcp",
     oauth=OAuthIssuerOptions(issuer="https://auth.example.com", audience="https://mcp.example.com/mcp"),
     tool_scopes={"lookup_order": ["orders:read"]},
 )
@@ -408,7 +441,7 @@ options = MCPMiddlewareOptions(
 | `jwks_refetch_cooldown_seconds` | `30.0` | Minimum gap between refetches triggered by an unknown `kid`. |
 | `require_access_token_type` | `False` | Require the JWT header `typ` to be `at+jwt`. |
 
-`OAuthIntrospectionOptions(client_id, client_secret, endpoint=None, cache_ttl_seconds=60.0, allow_missing_audience=False)` holds this server's client credentials at the authorization server. Left out, `endpoint` is read from the issuer's metadata.
+`OAuthIntrospectionOptions(client_id, client_secret, endpoint=None, cache_ttl_seconds=60.0, allow_missing_audience=False)` holds this server's client credentials at the OAuth server. Left out, `endpoint` is read from the issuer's metadata.
 
 With a list of issuers, a JWT is routed by its `iss` claim, and an issuer not in the list is refused without a network call. Only one issuer in the list may use introspection, because an opaque token names no issuer.
 
@@ -421,9 +454,9 @@ Provider presets return an `OAuthIssuerOptions`:
 | `okta(domain, audience, authorization_server_id="default", introspection=None, introspect_jwts=False)` | A custom authorization server. The org authorization server is not supported. |
 | `keycloak(base_url, realm, audience, introspection=None, introspect_jwts=False)` | The realm's client needs an audience mapper. |
 
-`create_oauth_validator(options)`, `create_jwt_validator(options)` and `create_introspection_validator(options)` build the validators directly. Each returns a callable that takes a token and returns an `AuthResult` (`sub`, `scopes`, `client_id`, `claims`).
-
 ### HTTP responses and protected-resource metadata
+
+`HelixMcpGate` serves the RFC 9728 metadata and answers refusals itself. Hosts that use the bare middleware have the same pieces:
 
 | Export | Purpose |
 | --- | --- |
@@ -431,25 +464,11 @@ Provider presets return an `OAuthIssuerOptions`:
 | `build_protected_resource_metadata(resource, authorization_servers=None, scopes_supported=None, resource_name=None, resource_documentation=None)` | The JSON document to serve there. |
 | `to_http_error_response(error, resource_metadata_url)` | Turn a gate error into an `HttpErrorResponse` (`status`, `headers`, `body`), or `None`. |
 
-```python
-from helix_mcp_middleware import to_http_error_response, protected_resource_metadata_url
-
-metadata_url = protected_resource_metadata_url("https://mcp.example.com/mcp")
-
-try:
-    await gate(tool_call)
-except Exception as error:
-    denial = to_http_error_response(error, metadata_url)
-    if denial is None:
-        raise                     # not the caller's fault: answer 5xx
-    return JSONResponse(denial.body, status_code=denial.status, headers=denial.headers)
-```
-
-A 401 carries `WWW-Authenticate` challenges for both `Bearer` and `HelixVP`, each pointing at the metadata URL. A 403 for `INSUFFICIENT_SCOPE` also names the required scopes. `None` is returned for anything that is not about the caller's credentials, so a server fault is never reported as a 401.
+`None` is returned for anything that is not about the caller's credentials, so a server fault is never reported as a 401.
 
 ## Sample: `examples/mcp_order_management`
 
-An MCP server over Streamable HTTP with every `tools/call` gated at the HTTP layer. `initialize` and `tools/list` are not gated.
+An MCP server over Streamable HTTP behind `HelixMcpGate`. `initialize` and `tools/list` are open; every tool call is checked.
 
 | Tool | Scope |
 | --- | --- |
@@ -463,7 +482,7 @@ pip install -e ".[mcp-middleware]" uvicorn
 cd examples && DEMO_MODE=1 python -m mcp_order_management
 ```
 
-`DEMO_MODE=1` accepts two fixed bearer tokens, `demo-reader` (`orders:read`) and `demo-admin` (both scopes), and is refused unless `HOST` is a loopback address. In another terminal:
+`DEMO_MODE=1` accepts fixed bearer tokens, among them `demo-reader` (`orders:read`) and `demo-admin` (both scopes), and is refused unless `HOST` is a loopback address. In another terminal:
 
 ```bash
 MCP=http://localhost:3700/mcp
@@ -475,31 +494,27 @@ curl -i "${H[@]}" -H 'authorization: Bearer demo-reader' $MCP -d "$CALL"   # 403
 curl    "${H[@]}" -H 'authorization: Bearer demo-admin'  $MCP -d "$CALL"   # refunded
 ```
 
-| Variable | Purpose |
-| --- | --- |
-| `PORT`, `HOST` | Listen address. Default `3700` on `127.0.0.1`. |
-| `MCP_RESOURCE` | Public URL of the MCP endpoint and the OAuth audience. Default `http://localhost:$PORT/mcp`. |
-| `HELIX_API_URL` | The HelixID API used to verify VPs. Required whenever `HELIX_API_KEY` is set. |
-| `HELIX_API_KEY` | With `HELIX_API_URL`, also writes audit events. |
-| `SERVICE_DID` | This server's DID. VPs for other services are rejected. |
-| `OAUTH_ISSUER` | One authorization server. Optional: `OAUTH_JWKS_URI`, `OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET` (introspection), `OAUTH_INTROSPECTION_URL`. |
-| `OAUTH_ISSUERS` | Several authorization servers, as a JSON array of preset or custom entries. |
-| `DEMO_MODE=1` | Local demo tokens instead of an authorization server. |
+Set `SERVICE_DID` to this server's DID to accept HelixID agents. The sample's README lists every variable.
 
-The repository also has `examples/verify_vp_demo.py` (onboard, sign, verify, revoke) and `examples/agent_delegation_demo.py` (delegate to a sub-agent). Both need a running HelixID API:
+The repository also has `examples/request_proof_demo.py`: an agent signs one MCP call and a service verifies it in-process; a replay, another body and another service are refused. It runs offline:
 
 ```bash
-HELIX_API_URL=http://127.0.0.1:3579 \
-HELIX_ADMIN_API_KEY=your-admin-key \
-python examples/agent_delegation_demo.py
+python examples/request_proof_demo.py
 ```
 
-## Versions and breaking changes
+## Breaking changes
 
-| Version | Date | Change |
-| --- | --- | --- |
-| 2.1.0 | 2026-11-15 | `helix_mcp_middleware`: OAuth bearer tokens, per-tool scopes, audit sink, RFC 9728 metadata, and the order-management sample. No breaking changes. |
-| 2.0.0 | 2026-10-27 | **Breaking.** `issue_grant`, `revoke_grant`, `prepare_grant`, `finalize_grant` and `IssuerKeyMaterial` are removed. Grants are issued server-side with `issue_service_delegation_grant()`. VPs travel in the `X-Helix-VP` header or MCP `_meta["x-helix-vp"]`, never in tool input. |
-| 1.0.0 | 2026-09-09 | **Breaking.** `HelixClient` no longer reads `HELIX_API_URL` from the environment. Pass `base_url` explicitly; with only `api_key`, the client defaults to the hosted API. |
+| Removed | Use instead |
+| --- | --- |
+| `sign_vp()`, `verify_vp()`, `VPBuilder` | There are no Verifiable Presentations. The agent signs each request with `kyaos.with_request_proof()`; the service verifies with `HelixMcpGate`. |
+| `HELIX_VP_HEADER`, `helix_vp_headers()`, `read_helix_vp_header()`, `attach_helix_vp()` and the other `X-Helix-VP` helpers | There is no `X-Helix-VP` header. The proof rides in the MCP request's `_meta`. |
+| `HelixClient.delegate_authority()`, the wallet's `delegate()` | `kyaos.hand_off()`: the agent signs the link itself. |
+| `HelixClient.issue_service_delegation_grant()`, `HelixClient.get_agent_scopes()` | User consent: `kyaos.consent.call_with_consent()` (or `helix_transport`). `POST /v1/grants` is gone too. |
+| `renew_consent_hop()`, `ConsentHopKeeper`, `renew_before` (4.0.0) | Nothing. A service visa is never renewed; when it ends the user is asked again. |
+| `create_helix_consent()` (5.0.0) | `create_service_login_consent()`: consent starts at the service's own login. |
+| `helix-custody` command (4.0.0) | `helix`. |
+| `HelixClient.record_audit_event()`, `HelixClient.audit_sink()` (4.0.0) | Nothing. The gate sends audit by itself. |
+| `check_scope()`, `require_scope()` | The gate's `tool_scopes`. |
+| `create_helix_audit_sink()`, `create_helix_audit_reporter()` | Nothing. The gate sends audit by itself. |
 
 Python SDK version numbers do not track the JavaScript SDK's.

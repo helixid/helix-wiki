@@ -3,89 +3,53 @@ id: delegation-chain
 title: Delegation Chain
 sidebar_label: Delegation Chain
 sidebar_position: 4
-description: A standalone script in which one agent delegates a reduced credential to another through the API.
+description: A standalone script in which one agent hands part of what it holds to another, with a service visa it signs itself.
 ---
 
 # Delegation Chain
 
-[`examples/delegation-demo.ts`](https://github.com/helixid/helixid/tree/main/examples/delegation-demo.ts) is the smallest complete picture of agent-to-agent delegation: one onboarded agent delegates a reduced set of scopes to another, and a second delegation attempt is refused.
+[`examples/delegation-demo.ts`](https://github.com/helixid/helixid/tree/main/examples/delegation-demo.ts) is the smallest complete picture of agent-to-agent delegation: a planner agent hands one of its scopes to a research agent, and the research agent is accepted for that scope and refused for the rest.
 
-There is no wallet, keypair or passphrase anywhere in it. Onboarding and delegation are both API calls: the server generates and holds each agent's key, and `client.delegateAuthority()` authorizes HelixID to sign the delegated credential on the delegator's behalf.
+Every service visa in the chain (a delegation link, `DelegationCredential`) is signed by the agent that hands work on, with its own key (`kyaos.handOff`). HelixID signs no service visa. It keeps a copy of each one and hosts its revocation entry on the signing agent's own status list, which that agent signs too.
 
 ## Running it
 
-It needs a running API and the admin key, because `POST /v1/agents/:did/delegate` is admin-key gated in the open-source server. There is no `pnpm example:*` script for it; from the repository root:
+It needs a running API and the admin key, for set-up. From the repository root:
 
 ```bash
 HELIX_API_URL=http://localhost:3000 \
 HELIX_ADMIN_API_KEY=your-admin-key \
-pnpm exec tsx examples/delegation-demo.ts
+pnpm example:delegation-demo
 ```
 
-The script also loads the root `.env`, and falls back to `API_BASE_URL`, then `http://localhost:3000`.
+`HELIX_API_URL` defaults to `http://localhost:3000`. Start the API as described in [Scripts (local API)](./overview.md#scripts-local-api).
 
 ## The shape of it
 
-Condensed from the script:
+1. The script registers a service that offers two scopes, `read:catalog` and `write:orders`. It creates three agents that hold their own keys, a planner, a research agent and a booking agent, and runs `helix init` for each. All three hold base visas (capability attestations, `CapabilityAttestationCredential`) for both scopes.
+2. The planner starts a hand-off to the research agent, narrowed to `read:catalog`. This is the first service visa in the chain, signed by the planner.
+3. The research agent calls the service. It signs its own request proof and carries the chain.
+4. The planner starts a second hand-off that includes `delete:orders`, a scope it does not hold, and the research agent calls with it.
+5. The research agent tries to pass its chain on to the booking agent, asking for both scopes.
 
-```typescript
-import {
-  HelixClient,
-  MaxDelegationDepthExceededError,
-  ScopeEscalationDeniedError,
-} from '@helixid/sdk-js';
-
-const client = new HelixClient(helixApiUrl, { adminApiKey });
-
-// Each agent: mint an enrollment token (POST /v1/enrollment-tokens), then redeem it.
-// onboardAgent() returns { agentDid, vcId } — the server holds the key.
-const delegator = await client.onboardAgent(delegatorToken, ['https://api.example.invalid']);
-const subAgent = await client.onboardAgent(subAgentToken, ['https://api.example.invalid']);
-
-// The delegator was onboarded with read:orders + write:orders and maxDelegationDepth 1.
-// The sub-agent was onboarded with no scopes and maxDelegationDepth 0.
-const delegatedVC = await client.delegateAuthority(
-  delegator.agentDid,
-  subAgent.agentDid,
-  ['read:orders'],   // must be within the delegator's scopes
-  3600,              // expiresIn, seconds
-  { vcId: delegator.vcId },
-);
-
-// The sub-agent tries to delegate further. The API refuses.
-try {
-  await client.delegateAuthority(
-    subAgent.agentDid,
-    'did:key:z6MkSomeOtherAgentPlaceholder',
-    ['read:orders'],
-    3600,
-  );
-} catch (error) {
-  if (error instanceof MaxDelegationDepthExceededError || error instanceof ScopeEscalationDeniedError) {
-    console.log(`Expected failure: ${error.code}`);
-  }
-}
-```
-
-The script mints each enrollment token with a plain `fetch` to `POST /v1/enrollment-tokens`, passing `agentName`, `requestedScopes`, `requestedDomains` and `maxDelegationDepth`. Minting a token is not an SDK method.
+The service verifies each call through `POST /v1/verify` with a live status read, and accepts only a verdict whose `level` is `L3`. The script ends with `All four verdicts are as expected.`
 
 ## What to notice
 
-- **Delegation is an API call.** `delegateAuthority()` posts to `POST /v1/agents/:did/delegate`. The agent never holds a key, so it cannot sign a delegation itself; scope-subset and depth checks run on the server.
-- **The child's scopes must be a subset.** Asking for a scope the delegator does not hold is refused with `SCOPE_ESCALATION_DENIED`.
-- **`vcId` picks the source credential.** It is optional; without it the server resolves the delegator's credential itself. Pass it once an agent holds more than one.
-- **`delegationDepth` increments, `maxDelegationDepth` bounds it.** The delegated credential logs `delegationDepth: 1`, and the sub-agent has no depth left to delegate further.
-- **The refusal code for an exhausted depth is not settled.** The script accepts either `MaxDelegationDepthExceededError` or `ScopeEscalationDeniedError` for the second attempt; its comments record that the API returned the scope error when this was last checked against a live server.
-- **The delegatee is an onboarded agent.** The script onboards the sub-agent first, even with no scopes of its own. `@helixid/core` 3.0.0 requires this: the delegatee must be an agent the server onboarded that is still active.
-- **The script stops at delegation.** It does not sign or verify a presentation with the delegated credential. Use case 4 of the Travel Concierge demo does.
-
-The script pins `@helixid/sdk-js` `^0.4.0`, like the rest of the examples. `delegateAuthority()` takes the same positional arguments in 0.6.0, which adds a `revokeExisting` option. See the [version note](./overview.md).
+- **The research agent is accepted for the delegated scope.** The service verifies its request proof and the service visa.
+- **It is refused for the scope the planner kept** (`action_not_delegated`). The research agent holds a base visa for `write:orders` itself, but a call that carries a chain gets only what the chain allows.
+- **A hand-off gives nothing the starting agent does not have.** The call carrying the `delete:orders` service visa is refused (`starting_agent_unauthorized`).
+- **A service visa may only narrow.** When the research agent asks to pass on more than it was given, HelixID refuses to keep that service visa, so the hand-off fails before any call is made.
+- **The delegating agent signs the service visa.** The planner holds its own key, so it signs the service visa and its own status list itself; the API does not sign for it.
+- **Nobody is asked at call time.** The service checks the chain from the request and each signer's public documents.
 
 ## Running it against real agents
 
-[Use case 4 of the Travel Concierge demo](./travel-concierge.md) is the same mechanism with a UI in front of it: a Planner agent holding `read:catalog` + `write:orders` delegates only `read:catalog` to a Research agent, which can then search but not book.
+[Use case 4 of the Travel Concierge demo](./travel-concierge.md#use-case-4--delegated-agent) is the same mechanism with a UI in front of it: a Planner agent with base visas for `read:catalog` + `write:orders` hands only `read:catalog` to a Research agent, which can then search but not book.
+
+A chain can also start with a user's consent instead of a hand-off. The [consent demo](./consent-demo.md) shows that case.
 
 ## Related
 
-- [Delegation & Sub-Delegation](../concepts/delegation.md) — what the verifier enforces along the chain, and how delegated credentials are revoked
-- [The Two-Issuer Model](../concepts/two-issuer-model.md) — why a consent grant is *not* part of this chain
+- [Delegation & Service Visas](../concepts/delegation.md) — what the verifier enforces along the chain, and how service visas are revoked
+- [Who Issues What](../concepts/two-issuer-model.md) — what an agent holds, and where a chain comes from

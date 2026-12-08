@@ -3,7 +3,7 @@ id: overview
 title: Examples
 sidebar_label: Overview
 sidebar_position: 1
-description: Four Docker demos you run with one command, plus verifier scripts you run against a local API.
+description: Four Docker demos you run with one command, plus short scripts you run against a local API.
 ---
 
 # Examples
@@ -11,29 +11,9 @@ description: Four Docker demos you run with one command, plus verifier scripts y
 There are two kinds of example, and they have very different setup costs.
 
 - **[Full demos](#full-demos-docker)** — Docker, one command, self-contained. Start here.
-- **[Verifier scripts](#verifier-scripts-local-api)** — short scripts against a local API, for reading the verification path in code.
+- **[Scripts](#scripts-local-api)** — short scripts against a local API, for reading the signing and verification path in code.
 
 Everything lives in [`examples/`](https://github.com/helixid/helixid/tree/main/examples) in the [`helixid`](https://github.com/helixid/helixid) repository.
-
-:::caution[The examples pin older package versions]
-The examples have not yet moved to the packages the [SDK reference](../sdk/sdk-js.md) describes. On `main` they pin:
-
-| Where | Pins |
-| --- | --- |
-| The server (`@helixid/api`, repo root) | `@helixid/core` `^2.0.1` |
-| Every TypeScript example and script | `@helixid/sdk-js` `^0.4.0` |
-| `e2e-travel-concierge` | `@helixid/mcp-middleware` `^0.1.4`, installed under the alias `@helixid/mcp` |
-| `e2e-consent-demo` | `@helixid/widget` `^0.1.0` |
-| `framework-middleware` | `@helixid/langchain` `^0.2.2`, `@helixid/mcp-middleware` `^0.1.4` |
-
-These predate `@helixid/sdk-js` 0.6.0 and `@helixid/core` 3.0.0. Server custody is already in place — agents hold no keys, and signing and delegation are API calls — but three things in the example code are the older shape:
-
-- The presentation travels as a `_helixVP` field inside the tool input. Current packages carry it in a header or in MCP `_meta["x-helix-vp"]`.
-- `framework-middleware` uses `HelixIDMiddleware` from `@helixid/langchain`, which has since been removed from that package in favour of `HelixIDToolWrapper`.
-- The consent demo's service providers sign grants with their own keys through `issueGrant()`. In the current model the service is registered with HelixID and its backend calls `issueServiceDelegationGrant()`; see [The Two-Issuer Model](../concepts/two-issuer-model.md).
-
-Read the examples for the flow, and the SDK reference for the current API.
-:::
 
 ## Full demos (Docker)
 
@@ -48,28 +28,25 @@ docker compose up --build
 
 | Demo | Language | What it proves | LLM key |
 | --- | --- | --- | --- |
-| [`e2e-consent-demo`](./consent-demo.md) | TypeScript | Two independent service providers issue their own grants; a second booking with the same SP reuses the standing grant instead of re-prompting | optional |
+| [`e2e-consent-demo`](./consent-demo.md) | TypeScript | Two independent service providers each ask the user's consent on HelixID's consent page, where the user picks how long to allow and their own key signs one service visa (a grant, `DelegationCredential`); a second booking with the same provider reuses the service visa instead of asking again | optional |
 | `e2e-consent-demo-py` | Python | The same flow through `helixid-sdk-py` | optional |
-| [`e2e-travel-concierge`](./travel-concierge.md) | TypeScript | An LLM agent is onboarded, gets a real credential, and an MCP tool refuses to run until the presentation verifies | **required** |
+| [`e2e-travel-concierge`](./travel-concierge.md) | TypeScript | An LLM agent signs a request proof per call; the MCP service verifies it in-process before a tool runs, on the agent's own base visas (capability attestations, `CapabilityAttestationCredential`) or on a service visa another agent signed | **required** |
 | `e2e-travel-concierge-py` | Python | The same flow through `helixid-sdk-py` | **required** |
 
 New here? Run **[the consent demo](./consent-demo.md)** — it needs no API key and shows the whole identity → consent → verification → action → audit story end to end.
 
 ### How the demos are wired
 
-Every demo builds `helix-api` from the repository's own root `Dockerfile`, so you run the code you just cloned, and builds its demo services from its `docker/` directory.
+Every demo builds `helix-api` from the repository's own root `Dockerfile`, so you run the code you just cloned, and builds its demo services from its `docker/` directory. `e2e-travel-concierge-py` reuses the TypeScript demo's seeder and chat UI rather than duplicating them.
 
 The **Console is the exception** — it is *pulled* from Docker Hub as `helixid/console` rather than built. It lives in [its own repo](https://github.com/helixid/helix-console) and publishes a multi-arch image, so running a demo never requires cloning it. Each demo's `docker/console.Dockerfile` is two lines: `FROM helixid/console:latest` plus its own nginx server block, which same-origin-proxies `/v1` to `helix-api` because the demo API ships without CORS.
 
-SDK packages resolve as ordinary dependencies during the image build — `@helixid/sdk-js`, `@helixid/mcp-middleware` and `@helixid/widget` from npm, and `helixid-sdk-py` from PyPI. Nothing is vendored from a sibling directory.
+SDK packages resolve as ordinary dependencies during the image build — `@helixid/sdk-js` and `@helixid/mcp-middleware` from npm, and `helixid-sdk-py` from PyPI. Nothing is vendored from a sibling directory.
 
-:::caution[The Python demos install an unpinned SDK]
-Both Python demos install `helixid-sdk-py>=0.1.1` with no upper bound, so a fresh build pulls the current 2.x release, while the demo code was written against the pre-2.0 API:
+The agents and services in the demos hold their own keys: each key is generated inside the demo (for an agent, by `helix init`) and never leaves it. HelixID hosts their `did:web` documents and only ever sees the public keys. The open-source server supports only this: it refuses `keyCustody: 'helix'`.
 
-- `e2e-consent-demo-py` imports `issue_grant` and `IssuerKeyMaterial` from `helix_sdk.grant`. That module was removed in `helixid-sdk-py` 2.0.0, so the service providers fail on import.
-- `e2e-travel-concierge-py` passes the presentation as `_helixVP` in the tool arguments. From 2.0.0 the MCP middleware reads it only from headers or `_meta["x-helix-vp"]`, so the gate refuses every call as missing a presentation.
-
-This is from reading the source, not from a run. Until the demos are updated, use the TypeScript demos, which pin their SDK versions.
+:::note[On the hosted service the default is different]
+On the hosted service (`api.helixid.dev`) a new agent gets a Helix-held key by default, and HelixID signs for it when the agent asks. An agent can still hold its own key there. See [Choosing key custody](../get-started/installation-and-modes.md#choosing-key-custody).
 :::
 
 ### Where each demo listens
@@ -86,6 +63,7 @@ The two TypeScript demos both publish `3000` and `8080`, so they collide with ea
 | Airline SP | 4101 | 4201 | — | — |
 | Hotel SP | 4102 | 4202 | — | — |
 | MCP server | — | — | 7100 | 7101 |
+| Agent API (`/call-tool`) | — | — | 4000 | 4001 |
 
 ### Signing in
 
@@ -93,15 +71,18 @@ Every sign-in across the demos uses a fixed demo credential:
 
 | Where | Sign in with |
 | --- | --- |
-| Travel Planner / Concierge chat | `traveler` / `demo123` |
-| Service Provider consent page (Helix Air, Helix Stay) | `ada` / `demo123` |
+| Travel Planner chat (consent demos) | `traveler` / `demo123` |
+| Helix Air sign-in (consent demos) | `ada` / `air-demo-ada`, or `grace` / `air-demo-grace` |
+| Helix Stay sign-in (consent demos) | `ada` / `stay-demo-ada`, or `grace` / `stay-demo-grace` |
 | HelixID Console | `admin` / `admin` |
+
+The Travel Concierge chat has no sign-in. HelixID's consent page has no sign-in of its own either: each service provider signs its user in, then sends them on to HelixID's page.
 
 ### When a demo doesn't behave
 
 **"Gemini is temporarily unavailable" or rate-limited.** Nothing is wrong with your setup — the free Google AI Studio tier returns `503 UNAVAILABLE` under load and rate-limits quickly. The **consent demos fall back to a scripted planner** and keep working; the chat header switches to `Scripted planner`. The **travel-concierge demos have no fallback** and surface the error until the provider recovers. Set `LLM_PROVIDER=anthropic` or `openai` in `.env` for a steadier run.
 
-**A booking is refused with `VC_EXPIRED`.** The demo credential has a limited lifetime, and setup skips re-enrolment when the persona already exists — so a stack you started days ago keeps presenting a stale credential. Reset it:
+**A booking is refused as revoked after a long pause.** An agent that holds its own key signs its own status list, which holds the revocation entries of the service visas it passes on. The list lapses after the API's status-list lifetime unless the agent signs it again. The demos sign it again before each call, but a stack left running for days may still hold stale state. Reset it:
 
 ```bash
 docker compose down -v && docker compose up --build
@@ -109,22 +90,24 @@ docker compose down -v && docker compose up --build
 
 `down -v` is the right reset any time a demo's state looks wrong; all demo state lives in those volumes.
 
-**The consent popup never returns.** The service provider opens its consent page in a popup and hands the signed grant back to the page that opened it, so the demo needs popups allowed for `localhost`, and the chat tab left open.
+**The consent popup never opens.** The agent opens the service provider's sign-in, and then HelixID's consent page, in a popup and waits for the decision there. The demo needs popups allowed for `localhost`, and the chat tab left open.
+
+**The concierge chat shows a provider error.** The travel-concierge demos need a working LLM. To check that the trust layer works with no LLM in the loop, call the protected tool with no request proof. See [Confirming the tool is actually protected](./travel-concierge.md#confirming-the-tool-is-actually-protected).
 
 **The build fails partway through an install**, with a socket or TLS error. The image build downloads the SDK packages and their dependencies from npm or PyPI, and a flaky connection fails it. Re-run `docker compose up --build` — it resumes from cached layers.
 
-## Verifier scripts (local API)
+## Scripts (local API)
 
 These run against an API you start yourself, rather than in Docker.
 
 ```bash
 git clone https://github.com/helixid/helixid.git
 cd helixid
-nvm use            # Node 24.15.0, pinned in .nvmrc
+nvm use            # Node version pinned in .nvmrc
 pnpm install
 ```
 
-Configure `.env` from `.env.example` — the SQLite path needs no external infrastructure — and set `HELIX_ADMIN_API_KEY`. The scripts need it as well as the server: each one onboards a fresh agent and asks the API to sign a presentation for it, and that signing route is admin-key gated. Then start the server:
+Configure `.env` from `.env.example` — the SQLite path needs no external infrastructure — and set `HELIX_ADMIN_API_KEY`. Keep `DID_METHOD=web` and `DID_DOMAIN=localhost:3000`, and do not set `NODE_ENV=production`: outside production the API reads DID documents and status lists over http on loopback, which the scripts need. Then start the server:
 
 ```bash
 set -a; source .env; set +a
@@ -143,35 +126,17 @@ pnpm dev
 With the server running, in another terminal with the same environment exported:
 
 ```bash
-pnpm example:verify-vp
-pnpm example:verify-vp:sdk
-pnpm example:verify-vp:session-bridge
-pnpm example:scope-check
+pnpm example:request-proof
 pnpm example:self-verify
 pnpm example:revocation-check
+pnpm example:delegation-demo
 ```
 
-No fixture file is needed. Each script requests an enrollment token, onboards an agent with `client.onboardAgent()`, and has the API sign a fresh presentation with `client.signVP()` — there is no wallet and nothing is signed locally. What each one does, and two that currently fail: [Verifier Scripts](./local-verification.md).
-
-`examples/delegation-demo.ts` has no `pnpm example:*` script; run it with `pnpm exec tsx examples/delegation-demo.ts`. See [Delegation Chain](./delegation-chain.md).
-
-### Verifier fast-path patterns
-
-Two ways to handle repeat calls after one verification. See [Hybrid 3-Layer Design](../architecture/hybrid-layers.md) for when to choose which.
-
-```bash
-# Path A — session JWT after one verification
-pnpm example:verify-vp:session-bridge
-
-# Path B — VP-result caching, no JWT
-pnpm example:verifier:vp-cache
-```
-
-In both paths the verifier owns the policy and infrastructure decisions: scope checks, the replay/cache store, TTLs, headers, and secrets. Path B does not run as written today — see [Verifier Scripts](./local-verification.md#known-issues).
+None needs an LLM or Docker. Each one creates a service and agents that hold their own keys. One agent hands work to another with a service visa it signs itself, and the calling agent signs a request proof for every tool call. What each one does: [Example Scripts](./local-verification.md) and [Delegation Chain](./delegation-chain.md).
 
 ### Framework middleware
 
-`examples/framework-middleware` exercises the real LangChain and MCP adapters against the live API, with no mocked client. Setup creates a real agent DID through `POST /v1/onboard`; the scripts then have the API sign each presentation on that agent's behalf and verify it through the API. There is no wallet and no local signing.
+`examples/framework-middleware` exercises the real LangChain and MCP adapters against the live API, with no mocked client: an agent with its own key, a request proof on every MCP request, and a service that verifies it in-process with `helixidMCPMiddleware` and `createLocalVerifier`. The agent carries no chain: it calls on its own base visas, which the service accepts by default for the scopes it offers.
 
 Set `HELIX_ADMIN_API_KEY` in `.env`, start the server, then:
 
@@ -181,15 +146,13 @@ pnpm example:middleware:langchain
 pnpm example:middleware:mcp
 ```
 
-The setup script writes `examples/framework-middleware/agent/agent.json`, which holds only the agent's DID and credential id — no key material — and is ignored by Git. The scripts log DIDs, VC ids, scopes, and verification results.
-
 | Script | What it shows |
 | --- | --- |
-| `example:middleware:setup` | Creates a one-use enrollment token, onboards the agent, records its DID and credential id |
-| `example:middleware:langchain` | `HelixIDMiddleware` injects `_helixVP` into the tool input and the VP is verified through the API; then `HelixIDToolWrapper` wraps a small structured tool |
-| `example:middleware:mcp` | `attachHelixVP` attaches a VP to a tool call, `helixidMCPMiddleware` allows a `read:orders` call and refuses one that needs `write:inventory` |
+| `example:middleware:setup` | Registers a service (`POST /v1/services`), creates an agent that holds its own key (`POST /v1/agents`) with base visas for `read:orders` and `read:catalog`, and runs `helix init` for it. Run it once |
+| `example:middleware:langchain` | `HelixIDToolWrapper` wraps an orders tool; the tool signs the MCP request it sends with `signCurrentRequest`, and the orders server's middleware verifies it. A second tool asking for `write:inventory`, which the agent has no base visa for, is refused |
+| `example:middleware:mcp` | `kyaos.withRequestProof` signs `tools/call` requests: allowed for `read:orders`, the same request sent again refused (`nonce_replayed`), and `write:inventory` refused for a missing scope |
 
-The admin key is not setup-only here. Signing a presentation is `POST /v1/agents/:did/vp`, which is admin-key gated in the open-source server, so anything running this middleware holds that key. As noted at the top of this page, these scripts use the older `@helixid/langchain` 0.2 and `@helixid/mcp-middleware` 0.1 APIs.
+The setup script writes the agent's files (`did.json`, `card.json`, `signing-key.env`) and `agent.json`, which records the agent's DID, key id and service, to `examples/framework-middleware/agent/`. That directory is ignored by Git. The admin key is needed for setup only: it never signs as the agent.
 
 ## Running the Console on its own
 

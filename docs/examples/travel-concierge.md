@@ -3,18 +3,14 @@ id: travel-concierge
 title: "Demo B — LLM Agent with a Protected MCP Tool"
 sidebar_label: "Demo B — Travel Concierge"
 sidebar_position: 3
-description: A real LLM agent is onboarded, receives a scoped credential, and calls a protected MCP booking tool — plus revocation and delegation.
+description: A real LLM agent signs each call to a protected MCP booking tool, plus scopes, revocation and agent-to-agent hand-offs.
 ---
 
 # Demo B — LLM agent with a protected MCP tool
 
-A real LLM travel agent is onboarded with HelixID, receives a scoped credential, and calls a protected MCP booking tool. The booking runs only after the MCP server has verified the agent's presentation against the live HelixID API and the HelixID MCP middleware has checked its scope.
+A real LLM travel agent has a HelixID passport (its DID) and calls a protected MCP booking tool. The booking runs only after the MCP server has verified, in its own process, the request proof the agent signed, and any service visa (a delegation link, `DelegationCredential`) the agent carries.
 
-This demo also covers **revocation** and **agent-to-agent delegation**.
-
-:::note[Package versions in this demo]
-The demo imports the middleware as `@helixid/mcp`, which its `package.json` aliases to `@helixid/mcp-middleware` `^0.1.4`, alongside `@helixid/sdk-js` `^0.4.0`. With those versions the agent passes the presentation as a `_helixVP` field in the tool arguments; current `@helixid/mcp-middleware` reads it from a header or MCP `_meta["x-helix-vp"]` instead. See the [version note](./overview.md) and [MCP Integration](../integrations/mcp.md) for the current API.
-:::
+Each agent acts on its own base visas (capability attestations, `CapabilityAttestationCredential`): the scopes its card attests. A chain appears only when one agent hands work to another. This demo also covers **revocation** and **agent-to-agent delegation**.
 
 ## Step 1 — Get an LLM API key
 
@@ -38,7 +34,7 @@ LLM_PROVIDER=anthropic # anthropic (default) | openai | azure | gemini
 LLM_API_KEY=your-provider-key
 ```
 
-`azure` also needs `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_DEPLOYMENT`. `LLM_MODEL` is an optional override that only the Gemini provider reads.
+`azure` also needs `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_DEPLOYMENT`. `LLM_MODEL` is an optional override that only the Gemini provider reads; the other providers use a fixed model. This demo's `docker-compose.yml` does not pass `LLM_MODEL` to the agent yet; the Python variant does.
 
 ## Step 3 — Run it
 
@@ -46,90 +42,86 @@ LLM_API_KEY=your-provider-key
 docker compose up --build
 ```
 
-This starts the real issuer API with SQLite in `did:key` mode, HelixID Console, a protected MCP server, the LLM agent, and the web chat. A one-shot `helixid-setup` service onboards the Concierge agent through `POST /v1/onboard`, writes its persona entry (DID and scopes, no credential and no key) to the manifest on the shared volume, prints `Seed complete`, and exits.
+This starts the HelixID API with SQLite in `did:web` mode, the HelixID Console, a protected MCP server, the LLM agent, and the web chat. A one-shot `helixid-setup` service enrolls the service and the Concierge agent, prints `Seed complete`, and exits.
 
-:::note[No wallet, no local keys]
-The server generates each agent's keypair at onboarding and keeps the private key. Nothing in this demo creates a wallet or signs locally: every presentation is signed by the API through `POST /v1/agents/:did/vp` (`client.signVP()`). That route is admin-key gated in the open-source server, so the agent service holds `HELIX_ADMIN_API_KEY`. `.env.example` still carries a `WALLET_PASSPHRASE` line from the earlier design.
+:::note[Each agent holds its own key]
+In this demo every agent holds its own key. `helix init` generates it inside the demo and writes it, with the DID document and card, to the agent's own directory on the shared volume. HelixID only ever receives the public key. The agent signs its request proofs with it, and also the service visas it passes on and its own status list, which holds the revocation entries of those service visas.
+
+The admin key is the operator's credential here: it creates agents and the service, and revokes. It never signs as an agent.
 :::
 
 :::note[Which database is the source of truth]
-The HelixID SQLite database holds real agent trust state: onboarding, issued credentials (delegated ones included), scopes, revocation, status lists, and audit events. The Travel Concierge app's persona list is only local demo state used to show selectable agents in the chat UI — it is not the Console database and does not replace HelixID's records.
+The HelixID database holds the real trust state: agents, their base visas, the copies of service visas, status lists, revocation and audit events. The Travel Concierge app's persona list is only local demo state used to show selectable agents in the chat UI. It holds no credential; a service visa lives in the agent service's memory and is made again after a restart.
 :::
 
 | URL | What |
 | --- | --- |
-| **http://localhost:8090** | Travel Concierge chat — sign in `traveler` / `demo123` |
+| **http://localhost:8090** | Travel Concierge chat (no sign-in) |
 | **http://localhost:8080** | HelixID Console — sign in `admin` / `admin`, then open **Audit** |
 | http://localhost:7100 | The protected MCP server |
+| http://localhost:4000 | The agent service (`/call-tool`, for calls without the LLM) |
 
-A Python-agent variant, `e2e-travel-concierge-py`, is written to run the same flow on offset ports (chat 8091, Console 8082). See the [port table](./overview.md#where-each-demo-listens).
+A Python-agent variant, `e2e-travel-concierge-py`, runs the same flow on offset ports (chat 8091, Console 8082, MCP server 7101, agent 4001). See the [port table](./overview.md#where-each-demo-listens).
 
 :::caution[This demo has no LLM fallback]
 Unlike the [consent demo](./consent-demo.md), the concierge needs a working LLM and will surface the provider's error until it recovers. The free Google AI Studio tier returns `503 UNAVAILABLE` under load and rate-limits quickly — set `LLM_PROVIDER=anthropic` or `openai` for a steadier run.
 
-To confirm the trust layer works with no LLM in the loop, use the [denial check](#confirming-the-tool-is-actually-protected) below.
+To confirm the trust layer works with no LLM in the loop, use the [checks](#confirming-the-tool-is-actually-protected) below.
 :::
 
 ## Step 4 — The four guided use cases
 
-The web chat has four tabs, each exercising a different trust decision against the same MCP server and the same `search_flights` / `book_flight` tools:
+The web chat has four tabs, each exercising a different trust decision against the same MCP server and the same `search_flights` / `book_flight` tools. `search_flights` needs `read:catalog`; `book_flight` needs `write:orders`.
 
-| Use case | Persona / credential state | What to try | Expected result |
+| Use case | Agent state | What to try | Expected result |
 | --- | --- | --- | --- |
-| **1 — Full-access agent** | Concierge has `read:catalog` + `write:orders` | Book a flight | Booking succeeds |
-| **2 — Read-only agent** | Runtime-onboarded agent has only `read:catalog` | Search, then book | Search succeeds; booking is refused for missing `write:orders` |
-| **3 — Revoked credential** | Concierge's issued VC is revoked through the live API | Retry booking | VP is rejected because the status-list bit is revoked |
-| **4 — Delegated agent** | Research starts with no tool scopes, then receives a child VC delegated from Planner with `read:catalog` | Search, then book | Delegated search succeeds; booking is refused because the child VC lacks `write:orders` |
+| **1 — Full-access agent** | Concierge holds base visas for `read:catalog` + `write:orders` and acts on them, with no chain | Book a flight | Booking succeeds |
+| **2 — Read-only agent** | An agent onboarded at runtime holds a base visa for `read:catalog` only | Search, then book | Search succeeds; booking is refused (`INSUFFICIENT_SCOPE`) |
+| **3 — Revoked agent** | Concierge is revoked through the live API (`POST /v1/agents/:did/revoke`) | Retry booking | Refused |
+| **4 — Delegated agent** | Research carries a service visa Planner signed, allowing only `read:catalog` | Search, then book | Search through the service visa succeeds; booking is refused (`INSUFFICIENT_SCOPE`) |
 
 ### Use case 1 — Full-access agent
 
-With **Concierge Agent** selected, type or click a suggestion:
+With **Concierge Agent** selected, type or click **Fill booking prompt**:
 
 > **Book flight BA249 for Ada Lovelace**
 
-The LLM calls `book_flight`, the agent service asks the API to sign a fresh VP for the selected persona, and the MCP server verifies it and checks its `write:orders` scope before creating the booking. Refresh **Console → Audit** to see the onboarding and credential issuance events from setup and a fresh `VP_VERIFIED` event.
+The LLM calls `book_flight`. The selected agent signs a request proof with its own key. It carries no chain: the service allows what the agent's base visas allow, within the scopes the service offers. The MCP server verifies the proof and checks the `write:orders` scope before creating the booking, and its log shows `GRANTED book_flight` with the agent's DID and scopes. Refresh **Console → Audit** to see the agent's creation and enrollment.
 
 ### Use case 2 — Read-only agent
 
-The chat's **Open onboarding** panel takes a one-time enrollment token and a display name. The agent service redeems the token through `POST /v1/onboard`, adds only local persona metadata to the manifest, and the new agent appears in the persona selector — no restart.
+In the **Console**, create an agent that holds its own key and a base visa only for `read:catalog`, and copy its enrollment token. In the chat, **Open onboarding** takes that token and a display name. The agent service runs `helix init` with the token: it generates the agent's key and registers only the public key. The new agent appears in the selector within a few seconds — no restart.
 
-:::caution[Where the token comes from]
-The demo's README and chat UI say to generate this token in the Console. The current Console no longer shows one: its Enroll page mints a token and redeems it in the same click ("Onboard now"), and the demo pulls `helixid/console:latest`. Until the demo is updated, mint the token against the demo API directly — it is the same request the demo's own setup step makes:
+Select the new agent and search (succeeds — it holds a base visa for `read:catalog`), then try to book (refused — it lacks `write:orders`). The difference is produced by the service's verifier, not by UI filtering: the booking tool is offered to both agents, and only their cards decide.
 
-```bash
-curl -s http://localhost:3000/v1/enrollment-tokens \
-  -H 'content-type: application/json' \
-  -d '{"agentName":"Search Agent","requestedScopes":["read:catalog"],"requestedDomains":[],"maxDelegationDepth":0}'
-```
+### Use case 3 — Revoked agent
 
-Paste the `token` value from the response into the onboarding panel.
-:::
+Select **Concierge Agent**, run the booking from use case 1 once as a baseline, then open the tab and click **Revoke selected agent**. The agent service revokes the Concierge through the live admin API (`POST /v1/agents/:did/revoke`): all its base visas and the service visas it signed are revoked, and HelixID stops serving its DID document and card. The browser never sees a credential, a key or the admin key.
 
-Select the new agent and search (succeeds — it has `read:catalog`), then try to book (refused — it lacks `write:orders`). Its presentation still shows as `VP_VERIFIED` in the Console, because verification succeeded; the scope refusal is made by the middleware in the MCP server and appears in that server's logs and in the agent's reply.
+Retry the same booking: the Concierge still signs a fresh request proof, but the service refuses the call. Its DID document is gone, and its base visas read revoked on the live status list. This is the point of [status-list revocation](../concepts/revocation.md) — nothing was rotated.
 
-### Use case 3 — Revoked credential
-
-Select **Concierge Agent**, open the tab, and click **Revoke selected agent**. The agent service looks up the selected persona's active credential through the API and calls `POST /v1/vcs/:vcId/revoke` with the demo admin key. The browser never sees the VC, VP, or admin key.
-
-Retry the same booking: the API still signs a fresh VP for that agent, but verification rejects it because the live status list now marks the credential revoked. This is the point of [status-list revocation](../concepts/revocation.md) — nothing was rotated, and the agent's other credentials are untouched.
-
-Reset with `docker compose down -v` to issue a fresh Concierge credential.
+Revoking is final for that run. Reset with `docker compose down -v` to start again with a fresh Concierge.
 
 ### Use case 4 — Delegated agent
 
-Click **Create demo agents**. The agent service onboards a Planner Agent (`read:catalog` + `write:orders`, `maxDelegationDepth: 1`) and a Research Agent with no tool scopes. Research's own credential carries an empty `privilegeScopes` array: it identifies the agent but authorizes nothing.
+Click **Create demo agents**. The agent service enrolls a **Planner Agent** and a **Research Agent**, both holding base visas for `read:catalog` + `write:orders`.
 
-Click **Delegate read access**. The service calls `client.delegateAuthority()` — `POST /v1/agents/:did/delegate` — with Planner's credential as the source. The API holds Planner's key, signs a child credential for Research with only `read:catalog`, and records it. The demo then stores that credential's id as Research's `activeCredentialId` so its next presentation is signed with it.
+Click **Delegate read access**. Planner starts a hand-off in its SDK (`kyaos.handOff`): it signs, with its own key, a service visa to Research that allows only `read:catalog` and is valid for an hour. It signs its own status list, which holds the service visa's revocation entry, and hands HelixID a copy of the service visa. HelixID signs nothing. Research keeps the service visa in the agent service's memory; nothing is written to a file.
 
-Research can now search through the delegated credential, but booking is refused because that credential lacks `write:orders` — a child can never exceed its parent, and here it was deliberately given less. See [Delegation](../concepts/delegation.md).
+With **Research Agent** selected, search succeeds through the service visa, and booking is refused because the service visa does not allow `write:orders`. A call that carries a service visa is judged by it: Research acts for Planner, and gets what the service visa allows, within its own card and within what Planner holds. A service visa may allow what its parent allows or less, never more, and the verifier checks that at every service visa in the chain. See [Delegation & Service Visas](../concepts/delegation.md).
 
-:::note[Delegation is an API call]
-The agent never signs a delegation itself. Scope-subset and depth checks happen on the server, and the delegatee must already be an onboarded agent. The route is admin-key gated in the open-source server.
-:::
+A hand-off of a scope Planner does not hold is refused at the service (`STARTING_AGENT_UNAUTHORIZED`), and the agent service refuses to ask for one (`SCOPE_ESCALATION_DENIED`). Revoking Planner ends what it handed on: the service refuses a chain whose starting agent is revoked.
 
 ## Confirming the tool is actually protected
 
-Call the MCP tool with no presentation at all:
+Call a tool as an agent, without the LLM. The agent service signs the request proof exactly as the chat would:
+
+```bash
+curl -s localhost:4000/call-tool -H 'content-type: application/json' \
+  -d '{"personaId":"concierge","toolName":"book_flight","input":{"flightId":"BA249","passengerName":"Ada Lovelace"}}'
+```
+
+Then call the MCP tool directly with no request proof at all:
 
 ```bash
 curl -s http://localhost:7100/mcp \
@@ -139,7 +131,9 @@ curl -s http://localhost:7100/mcp \
        "params":{"name":"book_flight","arguments":{"flightId":"BA249","passengerName":"Mallory"}}}'
 ```
 
-The tool result is an error: `Refused by HelixID: no verifiable presentation was supplied.`
+The tool result is an error: `Refused by HelixID [PROOF_MISSING]: no request proof was supplied.` The refusal comes from the service's verifier, not from the app.
+
+For the Python variant, use ports 4001 and 7101.
 
 ## Reset
 
@@ -147,4 +141,6 @@ The tool result is an error: `Refused by HelixID: no verifiable presentation was
 docker compose down -v
 ```
 
-Source: [`examples/e2e-travel-concierge`](https://github.com/helixid/helixid/tree/main/examples/e2e-travel-concierge). A Python-agent variant is in [`e2e-travel-concierge-py`](https://github.com/helixid/helixid/tree/main/examples/e2e-travel-concierge-py); read the [caution about its unpinned SDK](./overview.md#how-the-demos-are-wired) first.
+This wipes HelixID's SQLite state, the persona list and the keys.
+
+Source: [`examples/e2e-travel-concierge`](https://github.com/helixid/helixid/tree/main/examples/e2e-travel-concierge). A Python-agent variant is in [`e2e-travel-concierge-py`](https://github.com/helixid/helixid/tree/main/examples/e2e-travel-concierge-py).

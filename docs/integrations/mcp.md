@@ -10,57 +10,65 @@ description: Put any MCP server behind HelixID — accept HelixID agents and sta
 
 MCP is where agent identity gets concrete: a tool call either runs or it doesn't. [`@helixid/mcp-middleware`](../sdk/mcp.md)
 puts one decision in front of every tool: who is calling, are they allowed to call **this** tool, and a record of the
-answer.
+answer. The Python counterpart is [`helix_mcp_middleware`](../sdk/sdk-py.md#helix_mcp_middleware), with the same option
+names in snake case.
 
-It has two doors, so existing clients keep working:
+It accepts two kinds of caller, so existing clients keep working:
 
-- **HelixID agents** present a signed Verifiable Presentation, verified by the HelixID API (signature, delegation chain,
-  expiry, target service, revocation).
-- **Standard MCP OAuth 2.1 clients** send a bearer access token, validated against your authorization server.
+- **HelixID agents** sign a request proof for each call. The gate verifies it in the service's own process.
+- **Standard MCP OAuth 2.1 clients** send a bearer access token, validated against your OAuth server.
 
 Either way the caller ends up with a set of scopes, checked against the scopes you require for the tool being called.
 
 ```bash
 npm install @helixid/mcp-middleware @helixid/sdk-js @modelcontextprotocol/sdk
+# Python: pip install "helixid-sdk-py[mcp-middleware]"   (Python 3.10 or later)
 ```
 
 :::note
-OAuth bearer tokens, per-tool scopes, RFC 9728 metadata and audit events are in `@helixid/mcp-middleware` 0.4.0 and
-later. To see them running before you wire anything, follow the [MCP Quickstart](../get-started/mcp-quickstart.md).
+To see the gate running before you wire anything, follow the [MCP Quickstart](../get-started/mcp-quickstart.md).
 :::
 
 ## How a tool call is decided
 
-1. **Find the credential.** HTTP: `Authorization: HelixVP <vp>`, the older `X-Helix-VP: <vp>` header, or
-   `Authorization: Bearer <token>`. Any transport, including stdio: the request's `params._meta["x-helix-vp"]`. The VP is
-   base64url-encoded JSON. Tool arguments are never read for credentials.
-2. **Refuse ambiguity.** Two different VPs, two `Authorization` headers, or a VP together with a bearer token is rejected
-   (`CREDENTIAL_CONFLICT`) rather than resolved by picking one. The same VP repeated in several places is fine.
-3. **Authenticate.** A VP is verified by the HelixID API; its *effective scopes* (the agent's authority, narrowed by any
-   consent grant in the VP) become the caller's scopes. A bearer token is validated against the authorization server
-   that issued it: a JWT against that server's JWKS (issuer, audience, expiry, signature), an opaque token by RFC 7662
-   introspection. Its `scope` (or `scp`) claim becomes the caller's scopes. A callback of your own covers credentials no
-   standard describes.
-4. **Authorize the tool.** With `toolScopes`, a tool not listed is **denied by default**, and a listed tool needs every
-   scope in its list. Without `toolScopes`, the global `requiredScopes` applies to every tool.
-5. **Audit.** The decision — allowed or denied, which tool, which scope was missing, who asked — goes to your audit sink
-   before the tool runs.
-6. **Run the tool**, or throw. Nothing about identity reaches your tool code.
+1. **Open methods pass.** `initialize`, `notifications/initialized` and `tools/list` need no credential, so any client
+   can see what the server offers. Change the list with `openMethods` (`[]` opens nothing).
+2. **Find the credential.** A HelixID agent's request proof is in `params._meta["org.kya-os/request-proof"]`, and its
+   delegation chain, when it acts for someone, in `params._meta["org.kya-os/delegation-chain"]`. This works on any
+   transport, stdio included. An OAuth client's token is in `Authorization: Bearer <token>`. Tool arguments are never
+   read for credentials.
+3. **Authenticate.** A request proof is verified in-process. The verifier resolves the agent's DID document and Entity
+   Card, and checks the proof, the agent's base visas (capability attestations, `CapabilityAttestationCredential`),
+   the chain and revocation status. The HelixID API is not asked per call, so calls are decided with it unreachable. A
+   bearer token is validated against the authorization server that issued it: a JWT against that server's JWKS (issuer,
+   audience, expiry, signature), an opaque token by RFC 7662 introspection.
+4. **Work out the scopes.** For an agent: its verified base visas ∩ the allowed action of the last service visa (a
+   grant, `DelegationCredential`) in its chain ∩ the scopes this server offers. An agent with no chain acts on its own
+   authority: the capabilities in its base visas that this server offers. For an OAuth client: the token's `scope` (or
+   `scp`) claim.
+5. **Authorize the tool.** A tool not listed in `toolScopes` is **denied by default**, and a listed tool needs every
+   scope in its list.
+6. **Check the level.** A HelixID agent's call must reach the tool's minimum [level](#levels), `L3` by default.
+7. **Audit.** The decision (allowed or denied, which tool, who asked) is sent to the [audit trail](#the-audit-trail).
+8. **Run the tool**, or refuse. Nothing about identity reaches your tool code.
 
 ## Protecting a server
 
+<Tabs groupId="sdk-language">
+<TabItem value="ts" label="TypeScript">
+
 ```typescript
-import { HelixClient } from '@helixid/sdk-js';
-import { createHelixAuditSink, helixidMCPMiddleware } from '@helixid/mcp-middleware';
+import { helixMcpGate } from '@helixid/mcp-middleware';
 
 const resource = 'https://mcp.example.com/mcp'; // this server's MCP endpoint
 
-const requireHelix = helixidMCPMiddleware({
-  // HelixID door: verifies VPs through the HelixID API.
-  client: new HelixClient(process.env.HELIX_API_URL!, { apiKey: process.env.HELIX_API_KEY! }),
-  expectedTargetService: 'did:web:mcp.example.com', // reject VPs signed for another service
+app.use(helixMcpGate({
+  resource,
 
-  // OAuth door: access tokens whose audience is this server. The issuer URL is
+  // HelixID agents: request proofs, verified in this process.
+  verifier: { serviceDid: 'did:web:mcp.example.com' }, // this server's DID
+
+  // OAuth clients: access tokens whose audience is this server. The issuer URL is
   // enough: its keys are read from its metadata.
   oauth: { issuer: 'https://as.example.com', audience: resource },
 
@@ -68,26 +76,75 @@ const requireHelix = helixidMCPMiddleware({
     lookup_order: ['orders:read'],
     refund_order: ['orders:admin'],
   },
-
-  auditSink: createHelixAuditSink({
-    baseUrl: process.env.HELIX_API_URL!,
-    apiKey: process.env.HELIX_API_KEY!,
-    serviceDid: 'did:web:mcp.example.com',
-  }),
-  onAuditError: (error) => console.error('audit write failed', error),
-});
-
-// Per tool call: resolves to the call, or throws.
-await requireHelix({ name, input: args, _meta: request.params._meta, headers: req.headers });
+}));
 ```
 
-Use one door or both. `client` is only needed to accept HelixID agents; `oauth` (or `validateOAuthToken`) only to accept
-OAuth clients. A bearer token sent to a server with no OAuth configured is rejected.
+</TabItem>
+<TabItem value="py" label="Python">
 
-### Trusting authorization servers
+```python
+from helix_mcp_middleware import HelixMcpGate, LocalVerifierOptions, OAuthIssuerOptions
 
-`oauth` takes one authorization server or an array of them, so agents from different identity providers can share one
+resource = "https://mcp.example.com/mcp"  # this server's MCP endpoint
+
+app = HelixMcpGate(
+    mcp_app,  # the MCP Streamable HTTP app
+    resource=resource,
+    # HelixID agents: request proofs, verified in this process.
+    verifier=LocalVerifierOptions(service_did="did:web:mcp.example.com"),  # this server's DID
+    # OAuth clients: access tokens whose audience is this server.
+    oauth=OAuthIssuerOptions(issuer="https://as.example.com", audience=resource),
+    tool_scopes={
+        "lookup_order": ["orders:read"],
+        "refund_order": ["orders:admin"],
+    },
+)
+```
+
+</TabItem>
+</Tabs>
+
+Accept one kind of caller or both. `verifier` is only needed to accept HelixID agents; `oauth` (or `validateOAuthToken`)
+only to accept OAuth clients. A bearer token sent to a server with no OAuth configured is refused
+(`OAUTH_TOKEN_INVALID`).
+
+The gate is one middleware for Express, Connect or `node:http`, and an ASGI middleware in Python. It is for stateless
+Streamable HTTP with JSON responses. It serves the [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728) metadata at
+`/.well-known/oauth-protected-resource<path>`, checks every request on the MCP path, and answers refusals itself. Other
+paths go to the next handler. Anything but `POST` on the MCP path gets `405`, and a body over `maxBodyBytes` (1 MB by
+default) gets `413`.
+
+`verifier` takes the verifier's settings, as above, or a verifier built with `createLocalVerifier`
+(`create_local_verifier`). Its defaults: every base visa issuer is trusted (`trustedIssuers: '*'`), an agent with no
+chain may act on its own base visas (`allowOwnAuthority: true`), every service visa in a chain must name who it acts
+for (`requireLinkOrigin: true`), and a carried chain is at most 10 service visas (`maxChainLength`). The
+[package reference](../sdk/mcp.md#options) lists every option.
+
+### Where the gate reads credentials
+
+| Caller | Where | Read as |
+| --- | --- | --- |
+| HelixID agent | `params._meta["org.kya-os/request-proof"]` | The request proof. Required for `L3` |
+| HelixID agent acting for someone | `params._meta["org.kya-os/delegation-chain"]` | The chain of service visas, root to leaf |
+| OAuth client | `Authorization: Bearer <token>` | The access token. Any other `Authorization` scheme counts as no credential |
+
+A bearer token sent **with** a request proof is not a second caller. It is the proof's sender constraint: when the
+token carries a `cnf.jkt`, it must match the key that signed the proof.
+
+Ambiguous credentials are refused with `CREDENTIAL_CONFLICT` (400), never resolved by picking one:
+
+- two `Authorization` headers;
+- an `Authorization` header that is not `<scheme> <value>`;
+- a delegation chain **without** a request proof, plus a bearer token;
+- a call forwarded by another service (`KYA-OS-Delegation-*` headers) that also carries a proof or chain in `_meta`.
+
+### Trusting OAuth servers
+
+`oauth` takes one OAuth server or an array of them, so agents from different identity providers can share one
 MCP server:
+
+<Tabs groupId="sdk-language">
+<TabItem value="ts" label="TypeScript">
 
 ```typescript
 import { auth0, entra, keycloak, okta } from '@helixid/mcp-middleware';
@@ -101,144 +158,389 @@ oauth: [
 ],
 ```
 
+</TabItem>
+<TabItem value="py" label="Python">
+
+```python
+from helix_mcp_middleware import OAuthIntrospectionOptions, OAuthIssuerOptions, auth0, entra, keycloak, okta
+
+oauth = [
+    entra("<directory id>", "<API application id>"),
+    auth0("tenant.us.auth0.com", resource),
+    okta("dev-1.okta.com", resource, introspection=OAuthIntrospectionOptions(client_id="...", client_secret="...")),
+    keycloak("https://id.example.com", "shop", resource),
+    OAuthIssuerOptions(issuer="https://as.example.com", audience=resource),
+]
+```
+
+</TabItem>
+</Tabs>
+
 - **Any standards-based server needs only `{ issuer, audience }`.** The `jwks_uri` (and, with `introspection`, the
   `introspection_endpoint`) are read from the issuer's metadata on first use. Give `jwksUri` or `introspection.endpoint`
   yourself to skip discovery.
 - **Presets name your tenant, not a provider.** `entra`, `auth0`, `okta` and `keycloak` turn a tenant ID or domain into
   that provider's exact issuer string and endpoints. There is no "trust Auth0": every customer of those providers has
-  their own authorization server, and the one you trust has to be yours.
+  their own OAuth server, and the one you trust has to be yours.
 - **JWTs are routed by `iss`.** A token goes to the issuer it names, which then verifies it; an issuer not in the list is
-  refused before any request is sent to an authorization server.
+  refused before any request is sent to an OAuth server.
 - **Opaque tokens are introspected.** Add `introspection: { clientId, clientSecret }`, this server's own client at the
-  authorization server, to one issuer. Only one issuer may use introspection, because an opaque token does not say who
+  OAuth server, to one issuer. Only one issuer may use introspection, because an opaque token does not say who
   issued it. Set `introspectJwts: true` on that issuer to also introspect its JWTs, so a revoked token is refused before
   it expires.
 - **Scopes can come from other claims.** `scopeClaims` names the claims to read; the default is `scope` and `scp`, and
   the `entra` preset reads `scp` and `roles`.
+- **`requireAccessTokenType: true`** accepts only JWTs typed `at+jwt`.
 
 `validateOAuthToken: async (token) => ({ sub, scopes })` remains for credentials no standard describes, such as your own
 API keys presented as bearers. Use it or `oauth`, not both. The option tables are in the
 [package reference](../sdk/mcp.md#oauthissueroptions).
 
-### Over HTTP: return real 401s
+### What a refusal looks like
 
 An MCP OAuth client starts discovery when an HTTP request comes back **401** with a `WWW-Authenticate` header. A tool
-result marked as an error does not do that. So over Streamable HTTP, run the middleware in front of the MCP transport for
-`tools/call` requests, and turn its errors into HTTP responses:
+result marked as an error does not do that. So the gate answers refusals as real HTTP responses. Every challenge names
+two schemes, `Bearer` and `KyaOS`, each with `resource_metadata` pointing at the RFC 9728 metadata. The body is plain
+JSON: `{ "error": ..., "error_description": ... }`.
+
+| Situation | Code | Status | `error` in the challenge |
+| --- | --- | --- | --- |
+| No credential on a method that needs one | `PROOF_MISSING` | 401 | none: `Bearer resource_metadata="…", KyaOS resource_metadata="…"` |
+| A request proof that fails verification (signature, audience, replay, expiry, chain, revocation, card) | `PROOF_INVALID` | 401 | `invalid_token` |
+| A bad or expired bearer token, or one sent to a server with no OAuth | `OAUTH_TOKEN_INVALID` | 401 | `invalid_token` |
+| A verified agent below the tool's minimum level | `PROOF_LEVEL_INSUFFICIENT` | 401 | `insufficient_user_authentication` |
+| Conflicting credentials | `CREDENTIAL_CONFLICT` | 400 | `invalid_request` |
+| A tool not in `toolScopes` | `TOOL_NOT_PERMITTED` | 403 | `insufficient_scope` |
+| A resource or prompt not in `resourceScopes` / `promptScopes` | `RESOURCE_NOT_PERMITTED`, `PROMPT_NOT_PERMITTED` | 403 | `insufficient_scope` |
+| A listed tool, but the caller lacks a scope | `INSUFFICIENT_SCOPE` | 403 | `insufficient_scope`, with `scope="…"` listing every scope the tool requires |
+| An agent that is not yet authorized | `needs_authorization` | 200 or 403 | see [below](#agents-that-are-not-yet-authorized) |
+| A refused resume retry | `RESUME_REFUSED` | 403 | `insufficient_scope` |
+| An unknown, expired or foreign KYA-OS session | `KYAOS_REJECTED` | 400 | `invalid_request` |
+
+A `PROOF_INVALID` refusal carries the verifier's reason codes (`nonce_replayed`, `audience_mismatch`,
+`status_revoked`, `attenuation_violation`, ...). A `PROOF_LEVEL_INSUFFICIENT` body adds `derivedLevel` and
+`requiredLevel`. The `scope` attribute on a 403 lets an OAuth client request the missing scopes from its authorization
+server and retry.
+
+A fault that is not the caller's is never a 401: the caller's credential was not shown to be bad. An OAuth server
+whose metadata, keys or introspection endpoint cannot be reached gets `503` with `Retry-After: 5` and
+`{ "error": "temporarily_unavailable" }`. Any other server fault gets `500` with `{ "error": "server_error" }`.
+
+The [order-management sample](../get-started/mcp-quickstart.md) is a complete server wired this way.
+
+## Levels
+
+Every verified agent call comes to a level. The gate works it out per call; it never trusts a level an agent's card
+claims.
+
+| Level | What the call showed |
+| --- | --- |
+| `L1` | Not every capability the agent declares has a base visa from an issuer this server trusts |
+| `L2` | Every capability has a base visa, but the call has no verified request proof (a chain sent alone, or a call forwarded by another service), or a revocation status came from the cache |
+| `L3` | Every capability has a base visa, the request proof was signed with the agent's own key, and every revocation status was read live |
+| `L3-minus` | `L3`, but the proof is not tied to an OAuth token's `cnf` key. It counts as `L3` unless `l3MinusSatisfiesL3: false` |
+
+Every tool demands `L3` by default. A tool that demands `L3` reads revocation status live, past the cache. Lower it for
+the whole server with `minimumLevel`, or per tool:
 
 ```typescript
-import {
-  buildProtectedResourceMetadata,
-  protectedResourceMetadataUrl,
-  toHttpErrorResponse,
-} from '@helixid/mcp-middleware';
+tools: { lookup_order: { minimumLevel: 'L2' } },   // Python: tools={"lookup_order": {"minimum_level": "L2"}}
+```
 
-const resourceMetadataUrl = protectedResourceMetadataUrl(resource);
-// → https://mcp.example.com/.well-known/oauth-protected-resource/mcp  (serve the metadata here)
-const metadata = buildProtectedResourceMetadata({
-  resource,
-  authorizationServers: ['https://as.example.com'],
-  scopesSupported: ['orders:read', 'orders:admin'],
-});
+The level is checked after the scopes. OAuth clients carry no level and are not checked.
 
-try {
-  await requireHelix({ name, input: args, _meta, headers: req.headers });
-} catch (error) {
-  const denial = toHttpErrorResponse(error, { resourceMetadataUrl });
-  if (!denial) throw error; // not the caller's fault: a 500, never a 401
-  res.writeHead(denial.status, {
-    'content-type': 'application/json',
-    'www-authenticate': denial.headers['WWW-Authenticate'],
-  });
-  res.end(JSON.stringify(denial.body));
+## Agents that are not yet authorized
+
+An agent can call a tool on its own base visas, with no chain. A tool that must have the user's consent
+sets `requireDelegation`, so the agent's own authority no longer counts there:
+
+```typescript
+tools: { refund_order: { requireDelegation: true } },   // Python: tools={"refund_order": {"require_delegation": True}}
+```
+
+An agent with a passport (its DID) but no service visa for the tool still sends a signed request proof, and it is not refused with a 401. With
+the `needsAuthorization` option set, the gate answers `needs_authorization`:
+
+```json
+{
+  "error": "needs_authorization",
+  "message": "refund_order requires delegation with scope: orders:admin",
+  "authorizationUrl": "https://mcp.example.com/consent?start=…",
+  "resumeToken": "…",
+  "expiresAt": 1765190400,
+  "scopes": ["orders:admin"],
+  "helixConsent": { "helixUrl": "https://api.helixid.dev", "ref": "…" }
 }
 ```
 
-| Situation | Status | Challenge |
-| --- | --- | --- |
-| No credential | 401 | `Bearer` and `HelixVP`, each with `resource_metadata` |
-| Invalid or expired token, VP that fails verification | 401 | `error="invalid_token"` |
-| Conflicting credentials | 400 | `error="invalid_request"` |
-| Missing scope | 403 | `error="insufficient_scope"`, `scope="…"` listing the scopes the tool requires |
-| A tool not in `toolScopes` | 403 | `error="insufficient_scope"` |
+- **With the KYA-OS runtime** (`kyaos`, see [Response proofs](#response-proofs-and-discovery)), the challenge is the
+  call's tool result: HTTP `200`, `isError: true`, the challenge as text and as `structuredContent`, and a signed
+  response proof with outcome `needs_authorization` over the whole result. The `authorizationUrl` is covered by the
+  service's signature, and the agent's SDK checks it before showing the link.
+- **Without it**, the challenge is an unsigned `403` with `error="needs_authorization"` and the challenge as the body.
 
-The `scope` attribute on a 403 lets an OAuth client request the missing scopes from its authorization server and retry.
+A `401` stays for callers with no credential (`PROOF_MISSING`), a credential that fails (`PROOF_INVALID`,
+`OAUTH_TOKEN_INVALID`) or a call below the tool's level.
 
-`toHttpErrorResponse` returns `undefined` for anything that is not about the caller's credentials — for example the
-server's own HelixID API key being rejected — so a misconfigured server never tells a caller to re-authenticate. The same
-goes for `AuthorizationServerUnavailableError`, thrown when the authorization server's metadata, keys or introspection
-endpoint cannot be reached: the caller's token was not shown to be bad, so answer 5xx, never 401.
+### Sending the user to the service's own login
 
-Gate only `tools/call`. Leaving `initialize` and `tools/list` open keeps HelixID clients that carry their VP in `_meta`
-(rather than a header) working, and means a presentation is verified once per tool call. The
-[order-management sample](../get-started/mcp-quickstart.md) is a complete server wired this way, about 170 lines with no
-web framework.
+The link points at the service's own page, never straight at Helix. `createServiceLoginConsent` builds it:
+
+1. Per challenge it keeps what the agent asked for (agent, tool, scopes) under a fresh start id, and answers
+   `loginUrl?start=<id>`.
+2. The service's page signs the user in, however the service does that, then calls `start(startId, userId)`. That creates
+   the consent request at Helix and signs a single-use consent pass. The service redirects the user to Helix's consent
+   page with it. If the user already gave this agent a live service visa that covers the request, no page is shown.
+3. On Helix's page the user sees the requested scopes as ticked checkboxes, can untick any, and picks how long the
+   service visa lasts (5 minutes, 1 hour, 1 day, 7 days, 30 days, or the service's `windowSeconds`, whichever is
+   shorter). Helix runs no login of its own: it opens the page only with the service's pass. The service visa is signed
+   with the user's key and is never renewed.
+4. The agent finds the service visa and retries the call with the resume token (`_kyaos_resume`) and the service visa
+   (`_kyaos_delegation`). `consentRetryAuthorizer` verifies the service visa with the local verifier, and the usual scope
+   check runs on what it allows. Finishing consent alone never authorizes a call.
+
+<Tabs groupId="sdk-language">
+<TabItem value="ts" label="TypeScript">
+
+```typescript
+import { kyaos } from '@helixid/sdk-js';
+import {
+  consentRetryAuthorizer, createKyaOs, createLocalVerifier, createNeedsAuthorization,
+  createServiceLoginConsent, helixMcpGate, nonceStoreFromEnv,
+} from '@helixid/mcp-middleware';
+
+const serviceDid = 'did:web:mcp.example.com';
+const signer = new kyaos.EnvSigner({ did: serviceDid, envVar: 'SERVICE_SIGNING_KEY' });
+
+const consent = createServiceLoginConsent({
+  helixUrl: 'https://api.helixid.dev',
+  serviceDid,
+  signer,                                       // must be the service DID
+  windowSeconds: 7 * 24 * 3600,                 // the longest a user may allow
+  loginUrl: 'https://mcp.example.com/consent',  // this service's own page
+});
+
+const verifier = createLocalVerifier({ serviceDid, nonceStore: await nonceStoreFromEnv() });
+const needsAuthorization = createNeedsAuthorization({
+  authorizationUrl: consent.authorizationUrl,
+  authorizer: consentRetryAuthorizer(verifier), // the default refuses every retry
+});
+await needsAuthorization.ready();
+const kya = createKyaOs({ signer, nonceStore: verifier.nonceStore });
+await kya.ready();
+
+app.use(helixMcpGate({
+  resource: 'https://mcp.example.com/mcp',
+  serviceDid,
+  verifier,
+  kyaos: kya,
+  needsAuthorization,
+  toolScopes: { refund_order: ['orders:admin'] },
+  tools: { refund_order: { requireDelegation: true } },
+}));
+
+// The service's own consent page. requireLogin is your own login, whatever it is.
+app.get('/consent', requireLogin, async (req, res) => {
+  const { url } = await consent.start(String(req.query.start), req.user.id);
+  res.redirect(url ?? '/consent/done');
+});
+```
+
+</TabItem>
+<TabItem value="py" label="Python">
+
+```python
+from helix_sdk import kyaos
+from helix_mcp_middleware import (
+    HelixMcpGate, KyaOsOptions, LocalVerifierOptions, NeedsAuthorizationOptions,
+    consent_retry_authorizer, create_kyaos, create_local_verifier, create_needs_authorization,
+    create_service_login_consent, nonce_store_from_env,
+)
+
+service_did = "did:web:mcp.example.com"
+signer = kyaos.EnvSigner(did=service_did, env_var="SERVICE_SIGNING_KEY")
+
+consent = create_service_login_consent(
+    "https://api.helixid.dev",
+    service_did,
+    signer,                               # must be the service DID
+    7 * 24 * 3600,                        # window_seconds: the longest a user may allow
+    "https://mcp.example.com/consent",    # login_url: this service's own page
+)
+
+nonce_store = nonce_store_from_env()
+verifier = create_local_verifier(LocalVerifierOptions(service_did=service_did, nonce_store=nonce_store))
+needs_authorization = create_needs_authorization(NeedsAuthorizationOptions(
+    authorization_url=consent.authorization_url,
+    authorizer=consent_retry_authorizer(verifier),  # the default refuses every retry
+))
+
+app = HelixMcpGate(
+    mcp_app,
+    resource="https://mcp.example.com/mcp",
+    service_did=service_did,
+    verifier=verifier,
+    kyaos=create_kyaos(KyaOsOptions(signer=signer, nonce_store=nonce_store)),
+    needs_authorization=needs_authorization,
+    tool_scopes={"refund_order": ["orders:admin"]},
+    tools={"refund_order": {"require_delegation": True}},
+)
+
+# The service's own consent page, after it has signed the user in:
+#   started = consent.start(request.query_params["start"], user_id)
+#   redirect to started.url
+```
+
+</TabItem>
+</Tabs>
+
+- The resume token is opaque, bound to the agent, the tool and the scopes, single use, and expires after
+  `ttlSeconds` (600 s by default). A refused retry is `RESUME_REFUSED` with a reason such as `resume_token_unknown`,
+  `resume_token_agent_mismatch` or `delegation_refused`.
+- A start id is also single use and lives `startTtlSeconds` (600 s by default). An unknown, used or expired one throws
+  `ConsentStartUnknownError`: tell the user to go back to the agent and try again.
+- `consent.withdraw(consentId)` withdraws a user's consent; Helix revokes the service visa.
+- Every challenge is audited as a denied call with reason `needs_authorization`.
+- `authorizationUrl` may also be any http(s) URL of your own, or a function returning one.
+
+On the agent side, `kyaos.helixTransport(url, { user })` and `kyaos.consent.callWithConsent(call, { forUser, ... })`
+(`helix_transport(url, user=...)` and `call_with_consent(..., for_user=...)` in Python) run this loop: they verify the
+signed challenge, surface the link, and retry with the service visa once the user has approved.
 
 ## Calling a protected tool (HelixID agent)
 
-The agent's credentials are held by HelixID, so signing a presentation is an API call. `attachHelixVP` signs one for the
-target service and puts it in the call's `_meta`:
+The agent signs a proof for the request and puts it in the request's `_meta`:
+
+<Tabs groupId="sdk-language">
+<TabItem value="ts" label="TypeScript">
 
 ```typescript
-import { HelixClient } from '@helixid/sdk-js';
-import { attachHelixVP } from '@helixid/mcp-middleware';
+import { HelixCustodialSigner, kyaos } from '@helixid/sdk-js';
 
-const client = new HelixClient(process.env.HELIX_API_URL!, { apiKey: process.env.HELIX_API_KEY! });
+const signer = new HelixCustodialSigner({
+  apiUrl: 'https://api.helixid.dev',
+  did: process.env.HELIX_AGENT_DID!,
+  apiKey: process.env.HELIX_API_KEY!, // this agent's API key
+});
 
-const call = await attachHelixVP(
-  { name: 'lookup_order', input: { orderId: 'ORD-1001' } },
-  { client, agentDid: process.env.AGENT_DID!, targetService: 'did:web:mcp.example.com' },
+const request = await kyaos.withRequestProof(
+  { name: 'lookup_order', arguments: { orderId: 'ORD-1001' } },
+  signer,
+  { audience: 'did:web:mcp.example.com' }, // add `chain` when acting under a grant
 );
-await mcpClient.callTool({ name: call.name!, arguments: call.input, _meta: call._meta });
+// request is { method: 'tools/call', params }: a normal MCP JSON-RPC call, POSTed to the server's /mcp
 ```
 
-To send the presentation as a header instead, sign with `client.signVP()` and send
-`Authorization: HelixVP ${encodeHelixVP(vp)}` (`encodeHelixVP` is exported by `@helixid/sdk-js`).
+</TabItem>
+<TabItem value="py" label="Python">
+
+```python
+import os
+from helix_sdk import HelixCustodialSigner, kyaos
+
+signer = HelixCustodialSigner(
+    os.environ["HELIX_AGENT_DID"],
+    api_url="https://api.helixid.dev",
+    api_key=os.environ["HELIX_API_KEY"],  # this agent's API key
+)
+
+request = kyaos.with_request_proof(
+    {"name": "lookup_order", "arguments": {"orderId": "ORD-1001"}},
+    signer,
+    audience="did:web:mcp.example.com",  # add chain=... when acting under a grant
+)
+# request is {"method": "tools/call", "params": ...}: a normal MCP JSON-RPC call, POSTed to the server's /mcp
+```
+
+</TabItem>
+</Tabs>
+
+Each proof is bound to that request's body and to the service, carries a nonce and lives 60 seconds at most, so sign
+every request afresh.
+
+This signer is for a Helix-held key, the default on the hosted service. An agent that holds its own key uses
+`kyaos.EnvSigner`; nothing else changes. See [Choosing key custody](../get-started/installation-and-modes.md#choosing-key-custody).
 
 OAuth clients need nothing from HelixID: they follow the server's `WWW-Authenticate` challenge and the RFC 9728 metadata
-to the authorization server, exactly as with any protected MCP server.
+to the OAuth server, exactly as with any protected MCP server.
+
+## Response proofs and discovery
+
+With `kyaos: createKyaOs({ signer })` (`create_kyaos(KyaOsOptions(signer=...))` in Python), the server signs what it
+answers:
+
+- **Response proofs.** Every tool call outcome carries a detached EdDSA signature by the service's key at
+  `_meta["org.kya-os/response-proof"]`, as `{ jws, meta }`. `meta` names the server DID, the request hash, the outcome
+  (`allowed`, `needs_authorization` or `denied`) and, for the first two, a hash of the result. A refusal carries its
+  `denied` proof in the error body. The agent checks it with
+  `kyaos.verifyResponseProof(result, serverDid, resolveDid, { request })` (`kyaos.verify_response_proof` in Python), so
+  a changed answer is caught.
+- **Handshake and sessions.** The runtime adds a `_kyaos_handshake` tool, open to agents with no credential. It opens a
+  session (`kyaos_<uuid>`, idle timeout 30 minutes) that later calls name in a `_kyaos_session` argument. A call
+  without a session is still decided from its credentials alone. `_kyaos*` arguments are removed before your tool runs.
+
+The signer must be the service DID's key. `serverDid` defaults to the signer's DID, and `clockSkewSeconds` (30 to 600,
+default 120) sets the handshake's time window. Await `kya.ready()` at startup.
+
+**`/.well-known/mcp`.** Whenever the gate knows its DID (`serviceDid`, or the verifier's), it serves the KYA-OS discovery
+document at the origin of `resource`: `version`, `serverDid`, `endpoints.tools` (and `endpoints.handshake` while sessions
+are on), `clockSkewSeconds`, `capabilities` (`proofs` is true with the KYA-OS runtime), `supportedDidMethods` (`did:web`,
+`did:key`) and `proofAlgorithms` (`EdDSA`). Agents' SDKs read the service DID, and whether answers are signed, from it.
+The document is validated at startup. Its `serverDid` must be a `did:web` or `did:key`: for another method, set
+`wellKnown: false`, or the gate throws `WellKnownMcpError` at startup. Behind a proxy, route `/.well-known/mcp` at the
+origin root to the gate.
 
 ## The audit trail
 
-With an audit sink, every decision about an **identified** caller is recorded before the tool runs:
+The gate sends audit by itself. There is no audit set-up step.
 
-- `AUTHZ_GRANTED` when the call may run, `AUTHZ_DENIED` when it may not, with the tool name, the scope that was missing,
-  the caller's effective scopes and a reason.
-- A HelixID caller is recorded by agent DID. An OAuth caller has no agent DID, so it is recorded by the token's subject
-  (`oauthSubject`) together with the server's DID — set `serviceDid` (or `expectedTargetService`) for OAuth callers.
+- It needs `HELIX_API_KEY` in the service's environment and the service's DID (`serviceDid`, or the verifier's). An API
+  key is tied to that one service. Without either, audit is off and the gate
+  prints why, for example `HelixID: audit is off: HELIX_API_KEY is not set`.
+- It sends to `https://api.helixid.dev` (`POST /v1/audit/submissions`), and also to `HELIX_API_URL` when that is set to
+  a different address, such as a self-hosted HelixID server. `DEFAULT_HELIX_API_URL` replaces the first address, for
+  local testing.
+- At startup it checks the key (`POST /v1/audit/check`, which records nothing) and prints `HelixID: audit OK`, or
+  `HelixID: audit is not working: <reason>`. The result is also on `gate.auditReady` (`gate.audit_ready`).
+- It records every decision, allowed and refused, including refusals of callers it could not identify, and each call's
+  life: `tool.call.started`, `completed`, `failed` or `denied`. It never records tool arguments, results, tokens or
+  credentials. Tool names are left out unless `audit: { includeToolNames: true }`.
 
-`createHelixAuditSink` posts these to `POST /v1/audit-log/events` on a hosted HelixID API, where they appear in the
-console under **Audit** as *Access Granted* and *Access Denied*. The server's account and the agent's owner both see the
-row; only the server's side sees an OAuth subject. Any function `(event) => void | Promise<void>` works as a sink if you
-keep your own log.
+How a failed write is handled is `audit.delivery`:
 
-Two things are deliberate. Callers that never identified themselves (no credential, an unreadable token) are not logged,
-so an unauthenticated flood cannot fill the audit log; failed presentations are still recorded by the HelixID API itself
-when it verifies them. And auditing is best effort: if the sink throws, `onAuditError` is called and the tool call goes
-ahead.
+| `delivery` | When a write fails |
+| --- | --- |
+| `best-effort` (default) | A warning, `HelixID: audit write failed: <reason>`, at most once every 30 seconds. The tool call still runs |
+| `required` | The call's start must be recorded before the tool runs; if it cannot be, the tool does not run (`audit_delivery_failed`) |
+| `buffered` | Events go to a durable outbox in `audit.outboxDir` and are delivered in order in the background, across restarts |
 
-## Known limitation: presentation replay (pending)
+`audit: false` turns it off; an `McpAuditTrail` of your own sends it elsewhere.
 
-:::warning[Pending follow-up]
-A presentation is **not single-use**. Neither `@helixid/mcp-middleware` nor the HelixID API's `POST /v1/vp/verify`
-records which presentations it has already accepted, so the same VP is accepted again if it is presented again before it
-expires. A local end-to-end run on 2026-11-09 confirmed this: one VP, sent twice to the same server, was allowed both
-times.
-:::
+## Replay
 
-What still limits a replayed presentation today:
+A request proof cannot be replayed. It is bound to one request body and one service, carries a nonce, and lives 60
+seconds at most. The verifier keeps the nonces it has seen and refuses a second use (`nonce_replayed`).
 
-- **It works against one service only.** A VP is bound to its target service. With `expectedTargetService` set, a VP
-  signed for any other service is rejected (`VP_VERIFICATION_FAILED`, "VP targetService does not match expected target
-  service"). Always set it.
-- **It expires quickly.** A VP is valid for five minutes after signing.
-- **It can be cut off.** Revoking the agent's credential makes every presentation built on it fail verification.
-- **It is visible.** Each replayed call is still authorized against the tool's scopes and recorded as `AUTHZ_GRANTED`
-  under the same `vpId`, so repeated use of one presentation shows up in the audit log.
+### Several instances
 
-Single-use enforcement (remembering accepted VP ids until they expire, on the server or in the middleware) is planned as
-a follow-up in Phase 2 of the MCP middleware rollout. Until then, treat a presentation like a short-lived bearer
-credential: send it only over TLS, and don't log it.
+By default each process keeps its own state. With several instances serving one DID, share it:
+
+| State | Shared with |
+| --- | --- |
+| Replay store (nonces) | `KYAOS_NONCE_STORE=redis` with `KYAOS_REDIS_URL` (`redis://` or `rediss://`; key prefix `KYAOS_NONCE_KEY_PREFIX`, default `kyaos:nonce:`), or `KYAOS_NONCE_STORE=dynamo` with `KYAOS_DYNAMO_TABLE` (and `KYAOS_DYNAMO_KEY_ATTRIBUTE`, default `pk`; `KYAOS_DYNAMO_TTL_ATTRIBUTE`, default `expiresAt`; `KYAOS_DYNAMO_REGION`; `KYAOS_DYNAMO_ENDPOINT`). The default is `memory` |
+| Resume tokens | Follow `KYAOS_NONCE_STORE`: Redis on `KYAOS_REDIS_URL` (prefix `KYAOS_RESUME_KEY_PREFIX`, default `kyaos:resume:`). With `dynamo` they stay in memory, with a warning: there is no DynamoDB resume-token store |
+| Consent start ids | A shared `store` for `createServiceLoginConsent` (default `MemoryConsentStartStore`, one process) |
+| Revocation status cache | `RedisStatusCacheStore` in the verifier's `statusCache` |
+| DID document versions | `RedisRotationSequenceStore` as the verifier's `rotationSequenceStore` |
+
+The gate reads `KYAOS_NONCE_STORE` itself when you pass verifier settings without a `nonceStore`. A verifier you build
+with `createLocalVerifier` keeps its own store, in memory unless you pass `nonceStore` (for example
+`await nonceStoreFromEnv()`). Redis needs the `ioredis` package and DynamoDB needs `@aws-sdk/client-dynamodb` and
+`@aws-sdk/lib-dynamodb` (Python: `helixid-sdk-py[redis]` or `helixid-sdk-py[dynamo]`). AWS credentials come from the
+AWS SDK's own chain. The store fails closed: an unknown store, a missing variable or a missing package stops the server
+at startup, and nothing falls back to memory. One startup line names the store; a memory store with `NODE_ENV` or `ENV`
+set to `production` also logs a warning. JavaScript and Python instances write the same keys, so they can share one
+Redis or table. The [package reference](../sdk/mcp.md#stores) lists the store classes.
 
 ## Why MCP is a good fit
 
@@ -246,17 +548,6 @@ An MCP server frequently sits at an organizational boundary — the tools belong
 is where a bearer token alone is weakest: it proves possession of a secret and nothing about who authorized this agent to
 do this thing, and revoking it breaks every other caller holding the same key.
 
-A presentation carries its own proof of delegated authority, is bound to one target service, expires in minutes, and can
-be revoked individually. Accepting OAuth on the same server means you can adopt this without turning existing clients
-away. See [Comparisons](../comparisons/why-not-just-use.md).
-
-## Scope discovery for consent
-
-The scopes you put in `toolScopes` are a natural source for the scope list a user sees on a consent page. Building that
-list is the service's job: pass it to [`@helixid/widget`](../sdk/widget.md)'s `resolveConsentScopes()` as
-`serviceScopes`, with a label for each scope. The widget no longer reads an MCP server's `tools/list` itself.
-
-`resolveConsentScopes({ serviceDid, agentDid, serviceScopes, client })` then narrows the list to the scopes the agent
-itself holds, read from the HelixID API, and appends `accept-terms`. A consent screen therefore never offers a scope the
-agent's own credential lacks, which grant issuance would refuse anyway. If the agent holds none of the service's scopes,
-or its scopes cannot be read, resolution throws rather than falling back to the full list.
+A request proof is signed with the agent's own key, is bound to one service and one request, expires in a minute, and
+rests on credentials that can be revoked individually. Accepting OAuth on the same server means you can adopt this
+without turning existing clients away. See [Comparisons](../comparisons/why-not-just-use.md).

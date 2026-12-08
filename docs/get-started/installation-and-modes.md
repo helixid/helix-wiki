@@ -3,7 +3,7 @@ id: installation-and-modes
 title: Installation & Modes
 sidebar_label: Installation & Modes
 sidebar_position: 3
-description: Install the SDK, choose a DID method, run the issuer API, and enroll an agent.
+description: Install the SDK, choose how an agent's key is held, run the server, and create an agent.
 ---
 
 # Installation & Modes
@@ -22,13 +22,10 @@ Framework adapters and operator tooling are separate packages:
 ```bash
 npm install @helixid/mcp-middleware  # protect an MCP server's tools
 npm install @helixid/langchain       # LangChain / LangGraph tool wrapper
-npm install @helixid/widget          # consent-page building blocks for a service
-npm install -g @helixid/cli          # operator CLI (`helix`)
+npm install -g @helixid/cli          # the `helix` CLI: init, activate, custody take, operator workflows
 npm install -g @helixid/mcp-server   # operator tools over MCP (`helix-mcp-server`)
 npm install @helixid/did-hedera      # optional Hedera DID support
 ```
-
-`@helixid/mcp` is the old combined package and is no longer updated; use `@helixid/mcp-middleware`.
 
 The SDK and its adapters live in [`helix-sdk-js`](https://github.com/helixid/helix-sdk-js), a pnpm workspace. To build from source:
 
@@ -44,16 +41,20 @@ pnpm build
 pip install helixid-sdk-py
 ```
 
-Framework adapters are extras on the same package, not separate installs:
+Framework adapters and stores are extras on the same package, not separate installs:
 
 ```bash
+pip install "helixid-sdk-py[mcp-middleware]"  # MCP auth middleware (also needed by helix_transport)
 pip install "helixid-sdk-py[langchain]"       # LangChain integration
 pip install "helixid-sdk-py[crewai]"          # CrewAI integration
-pip install "helixid-sdk-py[mcp-middleware]"  # MCP auth middleware
+pip install "helixid-sdk-py[redis]"           # Redis replay store (KYAOS_NONCE_STORE=redis)
+pip install "helixid-sdk-py[dynamo]"          # DynamoDB replay store (KYAOS_NONCE_STORE=dynamo)
 pip install "helixid-sdk-py[all]"             # everything above
 ```
 
-The core package needs Python 3.9 or later; the framework extras need 3.10 or later. There is no Python CLI — the `helix` CLI is deliberately not duplicated per language. The full reference is [Python SDK](../sdk/sdk-py.md).
+The core package needs Python 3.9 or later. The `mcp-middleware`, `langchain` and `crewai` extras need 3.10 or later.
+
+The package also installs a `helix` command with the custody subcommands: `helix init`, `helix activate` and `helix custody take`. They work like the same commands in `@helixid/cli`. The operator workflows (DIDs, wallets, status lists, VCs) are only in the JavaScript CLI. The full reference is [Python SDK](../sdk/sdk-py.md).
 
 The SDK lives in [`helix-sdk-py`](https://github.com/helixid/helix-sdk-py). To build from source:
 
@@ -64,64 +65,154 @@ pip install -e ".[dev,all]"
 </TabItem>
 </Tabs>
 
-## Choosing a mode
+## Choosing key custody
 
-HelixID's trust properties are the same in every mode. What changes is **where verification gets the issuer's public key from**, and therefore who has to be reachable at verification time. The mode is the server's `DID_METHOD`.
+Every agent has a passport (its DID) and an Ed25519 key. You choose where the private key lives. Application code is the same in both cases: only the line that builds the signer differs.
 
-| Mode | DID method | Key comes from | Issuer's domain reachable to verify? | Use for |
-| --- | --- | --- | --- | --- |
-| **Local** | `did:key` | The identifier itself | No | Local development and single-server setups |
-| **Web** (default) | `did:web` | `GET https://<issuer-domain>/.well-known/did.json` and per-agent documents under the same domain | Yes, for static documents only | Production, cross-org trust |
-| **Anchored** | `did:hedera` | A public Hedera mirror node | No — the issuer's own domain is never contacted | Ledger-anchored identity |
+| | Helix-held key | Own key |
+| --- | --- | --- |
+| Where | Hosted service only. The default there. | Hosted service and self-hosted server |
+| Who holds the private key | HelixID | The agent |
+| How the agent signs | It asks HelixID: `POST /v1/agents/{did}/sign`, with the agent's API key | Locally, in its own process |
+| Signer in the SDK | `HelixCustodialSigner` | `EnvSigner` |
+| DID document and Entity Card | Served by HelixID | Served by HelixID, or by you on your own domain |
+| Conformance | Labelled `custody: helix` and left out of conformance claims. Its proofs still verify. | The conformant choice |
+| Set-up | Create the agent and its API key. Nothing to install on the agent's host. | Run `helix init` on the agent's host |
 
-In all three, verification never calls the issuer to authorize a specific request. In all three the agent still needs its own HelixID server to sign a presentation, and the service calls the HelixID API it verifies with. See [What "Offline Verification" Actually Means](../concepts/offline-verification.md) and [DIDs & Identity](../concepts/dids-and-identity.md).
+On the hosted service, a new agent starts on a **Helix-held key with Helix hosting**. An account can change its default in the console's settings, and each agent can choose differently when it is created.
 
-### Local mode (`did:key`)
+A self-hosted (open-source) server holds no agent or service keys. It offers only the own-key choice, with the DID document and card served by the server or by you. It refuses `keyCustody: 'helix'` and every `/sign` call with `400 CUSTODY_HELIX_UNAVAILABLE`.
 
-The lowest-friction path — the one the [Fastest path quick start](./quick-start.md#fastest-path-one-running-api) uses. `did:key` carries its public key inside the identifier, so there is nothing to resolve and nothing to host.
+### Helix-held key (hosted default)
 
-`did:key` is development-oriented and cannot express key rotation or service endpoints. Use `did:web` or `did:hedera` for production cross-org trust.
+Create the agent in the console at [app.helixid.dev](https://app.helixid.dev) or through the API. HelixID generates the key, keeps it, and serves the agent's DID document and Entity Card (`card.json`). Then open the **API keys** page and create a key for that agent. Each key belongs to one agent or one service, and an agent's key can only sign for that agent. The console refuses this until your email is verified.
 
-### Web mode (`did:web`, default)
+The agent signs through `HelixCustodialSigner`, which calls `POST /v1/agents/{did}/sign`. With no options it reads `HELIX_AGENT_DID` and `HELIX_API_KEY`, and signs at `https://api.helixid.dev` (or at `HELIX_API_URL` when that is set):
 
-The issuer serves its own DID document at `/.well-known/did.json`, and verification resolves it over HTTPS. This is the default. Set `DID_METHOD=web` and `DID_DOMAIN` to the domain the API is served from.
+<Tabs groupId="sdk-language">
+<TabItem value="ts" label="TypeScript">
 
-### Anchored mode (`did:hedera`)
+```typescript
+import { HelixCustodialSigner } from '@helixid/sdk-js'
 
-The optional [`@helixid/did-hedera`](../sdk/did-hedera.md) package anchors DID documents on Hedera and resolves them from a public mirror node, so verification never contacts the issuer's own domain. Resolution works once the package is installed. Issuing with `DID_METHOD=hedera` currently covers agent onboarding only — see [`@helixid/did-hedera`](../sdk/did-hedera.md) for the setup and its limits.
+// Reads HELIX_AGENT_DID and HELIX_API_KEY (this agent's API key)
+const signer = new HelixCustodialSigner()
+```
 
-## Running the issuer API
+</TabItem>
+<TabItem value="py" label="Python">
 
-The quickest way to a running server is the Docker path in [Quick Start](./quick-start.md#step-0--get-a-running-helix-api). To run from source, the smallest setup needs **no external infrastructure** beyond the API process itself: SQLite storage, in-memory cache, and `did:web`.
+```python
+from helix_sdk import HelixCustodialSigner
 
-Create or update `.env`:
+# Reads HELIX_AGENT_DID and HELIX_API_KEY (this agent's API key)
+signer = HelixCustodialSigner()
+```
+
+</TabItem>
+</Tabs>
+
+You can also pass the values: `did` and `apiKey` (`api_key` in Python). Without an API key the signer refuses to build.
+
+To move such an agent to its own key later, run `helix custody take --did <agent-did> --out ./agent --api-url https://api.helixid.dev` on the agent's host. It reads the agent's API key from `HELIX_API_KEY`, generates the new key there, and writes `signing-key.env` and `helix-agent.json`. Both keys stay listed for an overlap period, 24 hours by default. See [CLI](../sdk/cli.md).
+
+### Own key
+
+The agent holds its private key. HelixID only ever sees the public key.
+
+Create the agent with the own-key choice (the console calls it **Self-custody**) and take the enrollment token you are given. Then, on the agent's host:
+
+```bash
+npm install -g @helixid/cli      # or: pip install helixid-sdk-py
+helix init --token <enrollment-token> --out ./agent --api-url https://api.helixid.dev
+```
+
+Against a self-hosted server, pass its URL as `--api-url`. Without the flag, `helix` uses `HELIX_API_URL`, then `API_BASE_URL`, then `http://localhost:3000`.
+
+`helix init` generates the key on that host and registers only the public key. It writes `did.json`, `card.json`, `signing-key.env` and `helix-agent.json` to `./agent`. `signing-key.env` holds the private key and sets `HELIX_AGENT_DID` and `HELIX_SIGNING_KEY`. Keep it secret, and load it where the agent runs:
+
+```bash
+set -a; . ./agent/signing-key.env; set +a
+```
+
+The agent then signs with `EnvSigner`. It reads the key from `HELIX_SIGNING_KEY` at each signature and never holds it. `fromEnv` (`from_env` in Python) finds the matching key id in the agent's published DID document:
+
+<Tabs groupId="sdk-language">
+<TabItem value="ts" label="TypeScript">
+
+```typescript
+import { EnvSigner } from '@helixid/sdk-js'
+
+// Reads HELIX_AGENT_DID and HELIX_SIGNING_KEY
+const signer = await EnvSigner.fromEnv()
+```
+
+</TabItem>
+<TabItem value="py" label="Python">
+
+```python
+from helix_sdk import EnvSigner
+
+# Reads HELIX_AGENT_DID and HELIX_SIGNING_KEY
+signer = EnvSigner.from_env()
+```
+
+</TabItem>
+</Tabs>
+
+With Helix hosting the agent is active as soon as `helix init` finishes. To host the DID document and card on your own domain instead, publish `did.json` and `card.json` there, then run:
+
+```bash
+helix activate --token <enrollment-token> --out ./agent --api-url https://api.helixid.dev
+```
+
+HelixID reads the two documents from your domain and activates the agent only when they list the key you registered.
+
+## DIDs
+
+Agents, services and accounts that HelixID hosts are identified by `did:web` DIDs of this shape:
+
+```
+did:web:<domain>:<kind>:<random hex>
+```
+
+`<kind>` is `accounts`, `agents` or `services`. On the hosted service the domain is `api.helixid.dev`. A self-hosted server uses the domain set in `DID_DOMAIN`, and cannot host DIDs without it. An agent that hosts its own documents uses a `did:web` on its own domain instead. See [DIDs & Identity](../concepts/dids-and-identity.md).
+
+## Running the server
+
+The open-source server is [`helixid`](https://github.com/helixid/helixid). Its smallest setup needs **no external infrastructure** beyond the API process itself: SQLite storage, in-memory cache, and `did:web`.
+
+Create `.env` at the repository root. The server loads `.env` (and `.env.<NODE_ENV>`) itself:
 
 ```bash
 NODE_ENV=development
+PORT=3000
 API_BASE_URL=http://localhost:3000
 
-HELIX_STORAGE_ADAPTER=sqlite
+HELIX_STORAGE_ADAPTER=sqlite             # the default is postgres, which needs DATABASE_URL
 HELIX_SQLITE_PATH=./data/helixid.sqlite
 HELIX_CACHE_ADAPTER=memory
 
 DID_METHOD=web
-DID_DOMAIN=localhost:3000
+DID_DOMAIN=localhost:3000                # needed to host agents' and services' DID documents
 
 HELIX_ADMIN_API_KEY=dev-admin-key-change-in-production   # at least 16 characters
-HELIX_SIGNING_KEY=<32-byte-ed25519-private-key-hex>
-HOSTED_KEY_ENCRYPTION_KEY=<master key for agent and service keys held in custody>
+HELIX_SIGNING_KEY=<32-byte-ed25519-private-key-hex>     # HelixID's own issuer key
+HELIX_KEY_STORE_KEK=<64 hex characters>                  # encrypts the user consent keys the server holds
 ```
 
 Start the API:
 
 ```bash
-set -a; source .env; set +a
+pnpm install
 pnpm dev
 ```
 
-Set `HOSTED_KEY_ENCRYPTION_KEY` for anything you intend to restart: without it the server uses a random key for the life of the process and stored agent keys become unreadable afterwards. The full variable list, including Postgres and Redis, is in [Environment & Configuration](../self-hosting/configuration.md).
+The server holds no agent or service keys. The one kind of key it holds is each user's consent key: a `did:key` it creates per user and service, which signs the service visa (a grant, `DelegationCredential`) when the user approves on the consent page. `HELIX_KEY_STORE_KEK` encrypts those keys. Without it the server falls back to `HOSTED_KEY_ENCRYPTION_KEY`, and outside production to a random key for the life of the process, so the consent keys become unreadable after a restart. In production the server refuses to start with neither set. Production also needs `AUDIT_RECORDER_SIGNING_KEY`, a separate key from `HELIX_SIGNING_KEY`.
 
-SQLite mode does not require running database migrations.
+Every call to the server's admin routes carries the admin key in the `x-admin-api-key` header. The full variable list, including Postgres and Redis, is in [Environment & Configuration](../self-hosting/configuration.md).
+
+SQLite mode creates its own tables on first run and needs no migrations.
 
 ### Troubleshooting (SQLite users)
 
@@ -144,164 +235,122 @@ pnpm db:generate
 pnpm dev
 ```
 
-## Enrolling an agent
+## Calling a service
 
-Onboarding is a single SDK round trip using a one-time **enrollment token** (single-use) delivered out-of-band — an env var, a secret manager, or a CI variable.
-
-Agent self-custody has been retired: the server generates and holds the agent's private key. There is no wallet file — onboarding returns just a DID and a VC id.
+The agent signs a proof for each request and puts it in the MCP request's `_meta`. The service verifies it in its own process.
 
 <Tabs groupId="sdk-language">
 <TabItem value="ts" label="TypeScript">
 
 ```typescript
-import { HelixClient } from '@helixid/sdk-js'
+import { kyaos } from '@helixid/sdk-js';
 
-const client = new HelixClient(process.env.HELIX_API_URL!)
-
-const { agentDid, vcId } = await client.onboardAgent(process.env.HELIX_BOOTSTRAP_TOKEN!)
-
-console.log(agentDid, vcId)
-```
-
-</TabItem>
-<TabItem value="py" label="Python">
-
-```python
-import os
-from helix_sdk import HelixClient
-
-client = HelixClient(os.environ["HELIX_API_URL"])
-
-result = client.onboard_agent(os.environ["HELIX_BOOTSTRAP_TOKEN"])
-
-print(result["agentDid"], result["vcId"])
-```
-
-</TabItem>
-</Tabs>
-
-An enrollment token is **not** an identity credential. It is a one-time permission slip that says: "whoever presents this may enroll one new agent with these scopes/delegation limits/domains."
-
-Creating that token is a privileged **operator policy action** (not an agent action), because it decides authority:
-
-1. Operator decides policy (`requestedScopes`, `maxDelegationDepth`, `requestedDomains`)
-2. Operator mints token via `POST /v1/enrollment-tokens`, optionally with an `expiry` in days — a token without one does not expire until it is used
-3. Operator delivers token out-of-band (env var, Kubernetes Secret, CI variable, etc.)
-4. Agent SDK presents token via `onboardAgent()` / `onboard_agent()` and receives its DID + VC id
-
-:::info[Why this boundary exists]
-If agents could decide their own scopes, identity and authorization would collapse into self-granted authority. The operator owns issuance policy; the token carries exactly one decision to exactly one new agent.
-:::
-
-:::caution[Protect the token endpoint]
-`POST /v1/enrollment-tokens` does not check the admin key in the open-source server. Whoever can reach it can mint an agent with any scopes. Keep the API on a private network or behind your own gateway, and expose only the routes a caller needs.
-:::
-
-## Present and verify a VP
-
-A server-custody agent has no wallet to load — it presents by asking the API to sign on its behalf, using the `agentDid` returned from onboarding.
-
-<Tabs groupId="sdk-language">
-<TabItem value="ts" label="TypeScript">
-
-```typescript
-import { HelixClient, verifyVP } from '@helixid/sdk-js';
-
-const client = new HelixClient(process.env.HELIX_API_URL!, {
-  adminApiKey: process.env.HELIX_ADMIN_API_KEY!,
-});
-
-const serviceDid = 'did:web:orders.example.com'; // the DID of the service being called
-const signedVP = await client.signVP(agentDid, serviceDid);
-
-const result = await verifyVP(signedVP, client, {
-  expectedTargetService: serviceDid,
-});
-
-console.log(result.valid, result.agentDid, result.effectiveScopes);
-```
-
-</TabItem>
-<TabItem value="py" label="Python">
-
-```python
-import os
-from helix_sdk import HelixClient, verify_vp
-
-client = HelixClient(
-    os.environ["HELIX_API_URL"],
-    admin_api_key=os.environ["HELIX_ADMIN_API_KEY"],
-)
-
-service_did = "did:web:orders.example.com"  # the DID of the service being called
-signed_vp = client.sign_vp(agent_did, service_did)
-
-result = verify_vp(signed_vp, client, expected_target_service=service_did)
-
-print(result["valid"], result["agentDid"], result["effectiveScopes"])
-```
-
-</TabItem>
-</Tabs>
-
-Both calls hit the HelixID API. `signVP()`/`sign_vp()` calls `POST /v1/agents/:did/vp` (the server holds the only copy of the key) and requires the admin key on a self-hosted server. `verifyVP()`/`verify_vp()` calls `POST /v1/vp/verify` — signature check, delegation-chain walk, expiry, target-service check, consent rules and revocation all happen server-side, with `VP_VERIFIED`/`VP_REJECTED` audit logging handled there too.
-
-`targetService` must be the service's DID. Pass `{ userDid }` (`user_did=`) when the agent is acting for a user; signing then requires a consent grant from that service — see [The Two-Issuer Model](../concepts/two-issuer-model.md).
-
-`vpId` is returned for caller-managed replay protection: a presentation is not single-use, and nothing on the server rejects a repeat. If you need a session JWT bridge, call `POST /v1/vp/verify` directly with `session: true` in the body — the SDK's `verifyVP()`/`verify_vp()` wrapper doesn't expose that flag.
-
-## Delegate authority
-
-Delegation is also an API call — the server signs the child credential with the delegating agent's key, the same way it signs VPs. The delegatee must itself be an agent onboarded on the same server.
-
-<Tabs groupId="sdk-language">
-<TabItem value="ts" label="TypeScript">
-
-```typescript
-import { HelixClient } from '@helixid/sdk-js';
-
-const client = new HelixClient(process.env.HELIX_API_URL!, {
-  adminApiKey: process.env.HELIX_ADMIN_API_KEY!,
-});
-
-const delegatedCredential = await client.delegateAuthority(
-  agentDid,
-  delegateeAgentDid,
-  ['read:analytics'],
-  3600,
+const request = await kyaos.withRequestProof(
+  { name: 'lookup_order', arguments: { orderId: 'ORD-1001' } },
+  signer,                                       // either signer from above
+  { audience: 'did:web:orders.example.com' },   // the DID of the service being called
 );
-
-console.log(
-  delegatedCredential.id,
-  delegatedCredential.credentialSubject.privilegeScopes,
-  delegatedCredential.credentialSubject.delegationDepth,
-);
+// POST { jsonrpc: '2.0', id, ...request } to the service's /mcp
 ```
 
 </TabItem>
 <TabItem value="py" label="Python">
 
 ```python
-import os
-from helix_sdk import HelixClient
+from helix_sdk import kyaos
 
-client = HelixClient(
-    os.environ["HELIX_API_URL"],
-    admin_api_key=os.environ["HELIX_ADMIN_API_KEY"],
+request = kyaos.with_request_proof(
+    {"name": "lookup_order", "arguments": {"orderId": "ORD-1001"}},
+    signer,                                   # either signer from above
+    audience="did:web:orders.example.com",    # the DID of the service being called
 )
+# POST {"jsonrpc": "2.0", "id": ..., **request} to the service's /mcp
+```
 
-delegated_credential = client.delegate_authority(
-    agent_did, delegatee_agent_did, ["read:analytics"], 3600
+</TabItem>
+</Tabs>
+
+`audience` must be the service's DID. The proof is bound to that service and to this one request body, carries a nonce, and lives 60 seconds at most.
+
+On the service side, one gate verifies every call: `helixMcpGate` in TypeScript, `HelixMcpGate` in Python. See [MCP Integration](../integrations/mcp.md).
+
+## Acting for a user
+
+An agent can call a service on its own base visas (capability attestations, `CapabilityAttestationCredential`), with no service visa. A tool that needs a user's consent refuses such a call with `needs_authorization` and a link. The service signs its user in and sends them to Helix's consent page. There the user picks how long to allow the agent (5 minutes, 1 hour, 1 day, 7 days, 30 days, or the longest the service offers), can untick any of the requested scopes, and signs one service visa with their own key. A service visa is never renewed: when it ends, or the user withdraws it, the user is asked again.
+
+`callWithConsent` runs that loop for one tool call. It sends the call with a request proof and any service visa it holds for this user at this service. On `needs_authorization` it checks the service's signature on the answer, asks Helix for a service visa the user already gave, and otherwise hands you the link, waits for the user (5 minutes by default) and sends the call again with the new service visa. The service visa travels in `_meta["org.kya-os/delegation-chain"]`.
+
+<Tabs groupId="sdk-language">
+<TabItem value="ts" label="TypeScript">
+
+```typescript
+import { kyaos } from '@helixid/sdk-js'
+
+// Sends one signed tools/call; throws with `status` when the service refuses it.
+const send = async (request) => {
+  const reply = await fetch('https://orders.example.com/mcp', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: crypto.randomUUID(), ...request }),
+  })
+  if (!reply.ok) throw Object.assign(new Error(`refused: ${reply.status}`), { status: reply.status })
+  return (await reply.json()).result
+}
+
+const result = await kyaos.consent.callWithConsent(
+  { name: 'refund_order', arguments: { orderId: 'ORD-1001' } },
+  {
+    signer,                                        // either signer from above
+    serviceDid: 'did:web:orders.example.com',
+    send,
+    resolveDid: kyaos.verifier.createDidResolver(), // resolves the service's DID document
+    forUser: 'ada',                                // your own label for the user
+    onAuthorizationRequired: ({ authorizationUrl }) => console.log(`Ask the user to open ${authorizationUrl}`),
+  },
 )
+```
 
-print(
-    delegated_credential["id"],
-    delegated_credential["credentialSubject"]["privilegeScopes"],
-    delegated_credential["credentialSubject"]["delegationDepth"],
+</TabItem>
+<TabItem value="py" label="Python">
+
+```python
+import uuid
+import requests
+from helix_sdk import kyaos
+
+class Refused(Exception):
+    def __init__(self, status: int) -> None:
+        super().__init__(f"refused: {status}")
+        self.status = status
+
+# Sends one signed tools/call; raises with `status` when the service refuses it.
+def send(request):
+    reply = requests.post(
+        "https://orders.example.com/mcp",
+        json={"jsonrpc": "2.0", "id": uuid.uuid4().hex, **request},
+        headers={"accept": "application/json, text/event-stream"},
+        timeout=30,
+    )
+    if not reply.ok:
+        raise Refused(reply.status_code)
+    return reply.json()["result"]
+
+result = kyaos.consent.call_with_consent(
+    {"name": "refund_order", "arguments": {"orderId": "ORD-1001"}},
+    signer=signer,                                      # either signer from above
+    service_did="did:web:orders.example.com",
+    send=send,
+    resolve_did=kyaos.verifier.create_did_resolver(),   # resolves the service's DID document
+    for_user="ada",                                     # your own label for the user
+    on_authorization_required=lambda prompt: print(f"Ask the user to open {prompt.authorization_url}"),
 )
 ```
 
 </TabItem>
 </Tabs>
 
-Verification enforces chain integrity, scope subsetting, and max depth from the credential chain itself. The root credential must be issuer-backed, and its `maxDelegationDepth` — `0` by default — must allow the hop. See [Delegation & Sub-Delegation](../concepts/delegation.md).
+There is no chain file to keep. The service visa is held in memory per user and service, and filed at Helix under the `forUser` label (`for_user` in Python), so after a restart the SDK finds it again. Once a service asks for consent, a call without that label fails with `ConsentFlowError` reason `for_user_required`. Pass `waitForUser: false` (`wait_for_user=False`) to get `status: 'authorization_required'` and the link back at once; the next call picks the service visa up after the user approved.
+
+An agent that uses the official MCP client can connect through `helixTransport` (`helix_transport` in Python) instead. It signs every call and runs the same loop inside, with the user label passed as `user`.
+
+See [Delegation & Service Visas](../concepts/delegation.md) for how service visas are issued, handed on to other agents, and revoked.

@@ -49,7 +49,7 @@ For anything beyond a small fix, open an issue or a [GitHub Discussion](https://
 
 Which repository to clone depends on what you are changing — see [Project Structure](../get-started/project-structure.md#which-repository-does-my-change-belong-in).
 
-The Node repositories need Node `^20.19.0 || >=22.12.0` (20.0–20.18 will not work) and pnpm 9 or later; `corepack enable` picks up the pinned `pnpm@9.15.2`. Each has an `.nvmrc`. Bootstrap is the same in all of them:
+The Node repositories need Node `^20.19.0 || >=22.12.0` (20.0–20.18 will not work) and pnpm 9 or later; in `helixid`, `helix-core` and `helix-sdk-js`, `corepack enable` picks up the pinned `pnpm@9.15.2`. Each has an `.nvmrc`. Bootstrap is the same in all of them:
 
 ```bash
 pnpm install
@@ -106,7 +106,7 @@ In `helix-core`, run `pnpm test:security` before opening any PR that touches ver
 
 See [Project Structure](../get-started/project-structure.md) for the full tree and which workspace owns what.
 
-The rule that matters most for contributors: **`helix-core` and the SDKs own everything cryptographic.** Adapters, integrations and examples must not hand-roll VP canonicalization, base58/base64url encoding, Ed25519 signing, or verification semantics.
+The rule that matters most for contributors: **`helix-core` and the SDKs own everything cryptographic.** Adapters, integrations and examples must not hand-roll canonicalization, base58/base64url encoding, Ed25519 signing, or verification semantics.
 
 ## Licensing of contributions
 

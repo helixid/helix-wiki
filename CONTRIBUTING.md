@@ -103,9 +103,9 @@ a documentation bug, not a simplification:
   to the issuer to authorize this specific request*. DID resolution and revocation
   are still reads — static and cacheable, but reads. See
   `docs/concepts/offline-verification.md`.
-- **There are two issuer roles, not one.** The platform issues the agent's authority
-  ceiling; the service provider issues the user's consent grant, and they are never
-  merged. See `docs/concepts/two-issuer-model.md`.
+- **An agent's authority does not come from one issuer.** Its credentials say what
+  it may do at most; a grant says what it may do at one service, and for whom. They
+  are never merged. See `docs/concepts/two-issuer-model.md`.
 
 If you find copy that says "offline" without the qualifier, or that describes a
 single issuer, correcting it is a welcome pull request on its own.

@@ -3,85 +3,108 @@ id: authorization-and-scopes
 title: Authorization & Scopes
 sidebar_label: Authorization & Scopes
 sidebar_position: 6
-description: What enforces authorization today — effectiveScopes, requireScope, replay protection — and where policy engines fit.
+description: What enforces authorization today — effective scopes, per-tool scope maps, replay protection — and where policy engines fit.
 ---
 
 # Authorization & Scopes
 
-Verification answers *"is this credential genuine and current?"* Authorization answers *"does it permit this particular call?"* HelixID separates them deliberately: `verifyVP()` does the first, and the service being called does the second, because only it knows its own rules.
+Verification answers *"is this request genuine, and are the credentials behind it current?"* Authorization answers *"do they permit this particular call?"* The gate does both, in that order, before the tool runs.
 
 :::note[Verified ≠ trusted]
-Verification is necessary but not sufficient. A perfectly valid credential can still be the wrong credential for the action being attempted. Do not treat `result.valid === true` as authorization.
+Verification is necessary but not sufficient. A perfectly valid credential can still be the wrong credential for the action being attempted. A verified caller is not an authorized one until its scopes cover the tool.
 :::
 
-## Enforce on `effectiveScopes`
+## Effective scopes
 
-Two scope lists appear on a verification result, and only one of them is the enforcement field:
+A caller's **effective scopes** are an intersection of three sets:
 
-| Field | What it is |
+| Set | Where it comes from |
 | --- | --- |
-| `privilegeScopes` | The agent's ceiling — the union of every valid agent credential in the presentation |
-| **`effectiveScopes`** | **The enforcement field.** Equal to `privilegeScopes` when the presentation carries no consent grant. With grants, it is the ceiling narrowed to what the user's consent covers |
+| The agent's verified base visas | One base visa (a capability attestation, `CapabilityAttestationCredential`) per scope, on the agent's Entity Card, signed by its account |
+| The allowed action of the last service visa (a grant, `DelegationCredential`) in the chain | The chain of service visas the agent carries with the request |
+| The service's catalog | The scopes the service names on its tools (the gate passes every scope in `toolScopes`) |
+
+An agent is allowed a scope only when all three allow it. A service visa cannot add a scope the agent has no base visa for, and neither can add a scope the service does not offer. When an agent started the chain with a hand-off, the result is also cut to the scopes that starting agent holds.
+
+HelixID applies the same rule before a user is ever asked: a consent request for a scope the agent holds no active base visa for is refused with `403 CONSENT_GRANT_SCOPE_NOT_ALLOWED`.
+
+### Acting without a service visa
+
+An agent can call a service on its own base visas, with no service visa. This is **own authority**. Its effective scopes are then its base visas that are in the service's catalog.
+
+Own authority applies only when the call carries no chain, its proof verified, and the agent's card names no `responsibleParty`. `createLocalVerifier` in `@helixid/mcp-middleware` allows it by default (`allowOwnAuthority: true`), and so does `LocalVerifierOptions` in `helix_mcp_middleware` (`allow_own_authority=True`). Pass `false` to turn it off. The lower-level verifier in `@helixid/sdk-js` (`kyaos.verifier.verify`) and in the Python SDK has it off unless asked.
+
+A tool that needs the user's consent sets `requireDelegation` (Python `require_delegation`). Own authority does not count for that tool: a call without a service visa is answered with `needs_authorization` when the gate has that layer configured, and with `403 INSUFFICIENT_SCOPE` otherwise.
+
+## Per-tool scopes
+
+The gate maps each tool to the scopes it needs:
+
+<Tabs groupId="sdk-language">
+<TabItem value="ts" label="TypeScript">
 
 ```typescript
-const result = await verifyVP(incomingVP, client, {
-  expectedTargetService: serviceDid,
+helixMcpGate({
+  resource: 'https://orders.example.com/mcp',
+  verifier: { serviceDid: 'did:web:orders.example.com' },
+  toolScopes: {
+    lookup_order: ['orders:read'],
+    refund_order: ['orders:admin'],
+  },
+  tools: { refund_order: { requireDelegation: true } }, // needs the user's consent
 })
-
-if (!result.effectiveScopes.includes('read:orders')) {
-  throw new Error('INSUFFICIENT_SCOPE')
-}
 ```
 
-Enforcing on `privilegeScopes` when a consent grant is in play would grant the agent's ceiling rather than what the user actually approved. Always use `effectiveScopes`.
+</TabItem>
+<TabItem value="py" label="Python">
 
-### How `effectiveScopes` is computed
-
-- **No grant in the presentation** — the agent is acting as itself, and `effectiveScopes` is `privilegeScopes`.
-- **A grant to the presenting agent** — its scopes are intersected with the agent's whole authority.
-- **A grant to an agent further up the delegation chain** — its scopes are intersected only with the credentials delegated down from that agent. The presenting agent's own onboarding credential, presented alongside, does not widen what the parent's consent covers.
-- **Several grants** — the results are combined.
-
-A presentation that names a user (`userDid`) but carries no grant is rejected rather than falling back to the ceiling, so a `userDid` on a verified result always means a user who consented. The full rule set is in [The Two-Issuer Model](./two-issuer-model.md#rules-the-verifier-enforces).
-
-## Scope helpers
-
-The SDK provides two helpers over a verification result:
-
-```typescript
-import { checkScope, requireScope } from '@helixid/sdk-js'
-
-checkScope(result, 'read:orders')    // → boolean
-requireScope(result, 'write:orders') // → throws if missing
+```python
+HelixMcpGate(
+    mcp_app,
+    resource="https://orders.example.com/mcp",
+    verifier=LocalVerifierOptions(service_did="did:web:orders.example.com"),
+    tool_scopes={
+        "lookup_order": ["orders:read"],
+        "refund_order": ["orders:admin"],
+    },
+    tools={"refund_order": {"require_delegation": True}},  # needs the user's consent
+)
 ```
 
-The framework adapters wrap the same idea:
+</TabItem>
+</Tabs>
 
-- **MCP** — [`@helixid/mcp-middleware`](../integrations/mcp.md) maps each tool to the scopes it needs with `toolScopes` and refuses the call before the tool runs. A tool that is not in the map is denied by default.
-- **LangChain / CrewAI** — `filterToolsByScope(tools, client, agentDid)` (and its Python counterparts) drops tools the agent's active credentials do not cover, so the model is never offered a tool it cannot use. See [LangChain](../integrations/langchain.md) and [CrewAI](../integrations/crewai.md).
+The map is deny by default: a tool that is not in it is refused. A listed tool needs every scope in its list. See [MCP Integration](../integrations/mcp.md).
+
+The framework adapters add a convenience on the agent side: a filter that drops tools the agent has no scope for, so the model is never offered a tool it cannot use. In TypeScript it is `filterToolsByScope(tools, client, agentDid)` from `@helixid/langchain`; in Python, `filter_tools_by_scope(tools, client, agent_did)` from `helix_langchain` and `filter_crewai_tools_by_scope` from `helix_crewai`. They read the agent's scopes through `HelixClient.listVCs` / `list_vcs`. See [LangChain](../integrations/langchain.md) and [CrewAI](../integrations/crewai.md). Filtering is not enforcement; the gate is.
+
+## When the agent is not yet authorized
+
+An agent that has a passport (its DID) but no service visa for a tool still sends a signed request proof. When the gate is set up with `createNeedsAuthorization`, it answers `needs_authorization` with:
+
+- `authorizationUrl` — a link to the service's own login or consent page (with `createServiceLoginConsent`, the service signs its user in there and then sends them to HelixID's consent page);
+- `resumeToken` — single use, bound to the agent, the tool and the scopes, valid for 600 seconds by default;
+- `scopes`, `expiresAt` and a `message`.
+
+The user approves, and the agent retries with the resume token and the new service visa. With the KYA-OS runtime (`createKyaOs`) the challenge comes back as a signed tool result (HTTP `200`); without it, as HTTP `403`. See [the consent flow](./two-issuer-model.md#the-consent-flow).
+
+A `401` is only for a caller with no credential at all (`PROOF_MISSING`) or with a proof that does not verify (`PROOF_INVALID`). A verified caller whose scopes do not cover the tool gets `403`.
 
 ## Scope vocabulary is the service's
 
-HelixID does not impose a scope vocabulary or format. Scopes are plain strings — `read:orders`, `flights.book`, `orders:admin` — compared exactly, with no wildcards and no hierarchy. The limits are in [Verifiable Credentials](./verifiable-credentials.md#scopes).
+HelixID does not impose a scope vocabulary or format. Scopes are plain strings — `read:orders`, `flights.book`, `orders:admin` — compared exactly, with no wildcards and no hierarchy. The limits are in [Agent Credentials](./verifiable-credentials.md#scopes).
 
-The service owns its catalog, because only it knows what its tools do. On a consent page, [`@helixid/widget`](../sdk/widget.md) narrows that catalog to the scopes the agent itself holds and adds `accept-terms`; `humanizeScope()` is a last-resort label for a scope the catalog does not describe (`book:flights` → "book flights").
+The service owns its catalog, because only it knows what its tools do.
 
-## Replay protection is yours
+## Replay protection
 
-A presentation is **not single-use**. Neither `POST /v1/vp/verify` nor the SDK records which presentations have been accepted, so the same one verifies again until it expires. `verifyVP()` returns `vpId` and stops there; tracking what you have already accepted is the verifier's job, because it depends on your storage and your threat model:
+A request proof is single-use. It carries a nonce, and the verifier refuses a nonce it has already seen (`nonce_replayed`). A proof also lives 60 seconds at most (with 5 seconds of clock skew allowed), and it is bound to one request body through its request hash, so it cannot be reused for a different call.
 
-```typescript
-const ttl = Math.floor((new Date(incomingVP.expirationDate).getTime() - Date.now()) / 1000)
-const seen = await redis.get(`vpid:${result.vpId}`)
-if (seen) throw new Error('REPLAY_DETECTED')
-await redis.set(`vpid:${result.vpId}`, '1', 'EX', ttl)
-```
+The verifier keeps seen nonces in memory by default, which covers one process. A service that runs more than one instance must share the store: set `KYAOS_NONCE_STORE` to `redis` (with `KYAOS_REDIS_URL`) or `dynamo` (with `KYAOS_DYNAMO_TABLE`). See [MCP Integration](../integrations/mcp.md#replay).
 
-What limits a replayed presentation even without this: it is bound to one target service, it expires five minutes after signing, and revoking the credential behind it makes it fail. Treat a presentation like a short-lived bearer credential — send it only over TLS, and don't log it. Built-in single-use enforcement is on the [roadmap](../roadmap.md).
+## Service binding
 
-## Target-service binding
-
-A presentation is bound to one verifier via `targetService`, the service's DID, and verification rejects a mismatch when you pass `expectedTargetService`. Always pass it. Without it, a presentation signed for one service would be accepted by another.
+A request proof is bound to one service through its audience, the service's DID. The verifier refuses a proof whose audience is not its own DID (`audience_mismatch`), so a proof signed for one service is not accepted by another. A service visa is bound the same way: it names the service it is for.
 
 ## Policy engines
 
@@ -89,7 +112,7 @@ A presentation is bound to one verifier via `targetService`, the service's DID, 
 
 An Open Policy Agent (OPA) integration — Rego rules for scope, expiry, rate-limit, and ABAC checks decoupled from application code — is valid product scope but is **not shipped**. It is currently parked.
 
-The reasoning: the core trust path is already enforced in code (VP signature, VC signature, expiry, revocation, target-service binding, delegation and consent constraints). OPA is a business-policy layer, not a crypto/trust layer, so it can wait until there are clearer service-owner policy requirements. Adding it now would introduce sidecar operations, policy authoring, deployment docs, and failure-mode design before they are needed.
+The reasoning: the core trust path is already enforced in code (request proof, credential signatures, expiry, revocation, service binding, delegation constraints). OPA is a business-policy layer, not a crypto/trust layer, so it can wait until there are clearer service-owner policy requirements. Adding it now would introduce sidecar operations, policy authoring, deployment docs, and failure-mode design before they are needed.
 
 The constraints already agreed for when it does land:
 
@@ -98,4 +121,4 @@ The constraints already agreed for when it does land:
 - Policy inputs must be structured and schema-validated.
 - `OPA_ENABLED=false` must cleanly bypass policy checks for local and self-hosted development.
 
-Until then, business rules live in your own verifier code, immediately after `verifyVP()` succeeds. See the [Roadmap](../roadmap.md).
+Until then, business rules live in your own tool code, after the gate has let the call through. See the [Roadmap](../roadmap.md).

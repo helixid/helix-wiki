@@ -26,6 +26,7 @@ const sidebars: SidebarsConfig = {
         'concepts/delegation',
         'concepts/authorization-and-scopes',
         'concepts/revocation',
+        'concepts/connections',
         'concepts/offline-verification',
       ],
     },
@@ -34,7 +35,6 @@ const sidebars: SidebarsConfig = {
       label: 'Architecture',
       items: [
         'architecture/system-overview',
-        'architecture/hybrid-layers',
         'architecture/performance-and-caching',
         'architecture/design-decisions',
       ],
@@ -47,7 +47,6 @@ const sidebars: SidebarsConfig = {
         'sdk/sdk-py',
         'sdk/mcp',
         'sdk/langchain',
-        'sdk/widget',
         'sdk/cli',
         'sdk/mcp-server',
         'sdk/core',

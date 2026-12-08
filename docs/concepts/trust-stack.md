@@ -12,62 +12,63 @@ HelixID is a **5-layer trust stack** for AI agents, not just an identity library
 
 | Layer | What It Does | How |
 | --- | --- | --- |
-| **1. Identity** | Every agent gets a DID (Decentralized Identifier) bound to a cryptographic keypair | W3C DID (`did:web` default, `did:key` local, `did:hedera` optional) |
-| **2. Authority** | Scoped, time-bound credentials that prove what an agent is allowed to do | W3C Verifiable Credentials with delegation chains |
-| **3. Enforcement** | Runtime verification and authorization checks at execution boundaries | SDK/core verification + verifier-owned policy checks |
-| **4. Audit** | Ordered record of the whole chain — issuance, consent, presentation, verification, authorization, action, result | Adapter-based `audit_log` store + structured stdout/file |
+| **1. Identity** | Every agent gets a passport: a DID (Decentralized Identifier) bound to a cryptographic keypair | W3C DID (`did:web`) |
+| **2. Authority** | Base visas (capability attestations) and service visas (grants) that prove what an agent is allowed to do | W3C Verifiable Credentials with delegation chains |
+| **3. Enforcement** | Runtime verification and authorization checks at execution boundaries | The MCP gate, verifying each request in-process |
+| **4. Audit** | A record of issuance, consent, verification, authorization and action | The gate sends audit events by itself |
 | **5. Revocation** | Decentralized revocation read as a static, cacheable document — no per-credential call to the issuer | Bitstring Status List |
 
-## The passport and the visas
+## Who says what
 
-The stack is easier to hold in your head with a travel analogy, because an agent's identity and its permissions really do come from different places.
+An agent's identity and its permissions come from different places.
 
-| Analogy | What it is in HelixID | Who issues it | Answers |
-| --- | --- | --- | --- |
-| **Passport** | The agent's [DID](./dids-and-identity.md) | Created when the agent is onboarded | *Who is this agent, and who vouches for it?* |
-| **Base visa** | `HelixAgentCredential` | The HelixID issuer that onboarded the agent | *What is the most this agent could ever be allowed to do?* |
-| **Service visa** | `DelegationGrantCredential` | The service, after the user says yes on its consent page | *What may it do here, for this user?* |
+| What it is in HelixID | Where it comes from | Answers |
+| --- | --- | --- |
+| The agent's [passport](./dids-and-identity.md) (its DID) | Created with the agent. Its DID document names the account that controls it. | *Who is this agent, and which account stands behind it?* |
+| The agent's [base visas](./verifiable-credentials.md): one `CapabilityAttestationCredential` per scope | Signed by the account that controls the agent's DID, and published on the agent's Entity Card | *What is the most this agent could ever be allowed to do?* |
+| A [service visa](./delegation.md): a `DelegationCredential` | Signed by the party the agent acts for: a user at consent, or an agent that hands work on | *What may it do here, and for whom?* |
 
-A passport is issued once and checked anywhere. A base visa sets the outer limit. A service visa is valid only at the service that issued it, cannot say more than the base visa allows, and a passport alone does not get an agent through the gate when it is acting for a user.
+An agent has no identity credential. It is its passport, its base visas and the service visas given to it.
 
-The border officer checks all of them against published records — the issuer's public key and its list of revoked documents — rather than phoning the issuing authority about this particular traveller. That last detail is the whole [verification argument](./offline-verification.md) in one image.
+A service visa cannot say more than the agent's base visas allow. The service checks all of this against published records — DID documents, the agent's card and signed status lists — rather than asking the issuer about this particular request. That last detail is the whole [verification argument](./offline-verification.md).
 
-Read the mechanics in [The Two-Issuer Model](./two-issuer-model.md).
+Read the mechanics in [Who Issues What](./two-issuer-model.md).
 
 ## Layer 1 — Identity
 
-Every agent gets a [DID](./dids-and-identity.md) bound to an Ed25519 keypair. HelixID generates the keypair when the agent is onboarded and keeps the private key encrypted in custody; the agent itself holds no key and no wallet file, only its DID. When the agent needs to present credentials, it asks HelixID to sign on its behalf. See [Security Model](../security/security-model.md) for what that custody means.
+Every agent's passport is a [DID](./dids-and-identity.md) bound to an Ed25519 keypair. The key is held in one of two ways. With a **Helix-held key**, the default for a new account on the hosted service, HelixID keeps the private key and signs when the agent asks. With its **own key**, the agent holds the private key and signs locally. The open-source server supports only the agent's own key. See [Security Model](../security/security-model.md#key-custody).
 
 Because a DID resolves to a public key without a shared secret, a verifier that has never met this agent can still check its signature.
 
 ## Layer 2 — Authority
 
-Identity says *who*. Authority says *what they may do*. HelixID expresses authority as [W3C Verifiable Credentials](./verifiable-credentials.md) carrying `privilegeScopes`, a validity window, and — when the credential is delegated — a chain back to an issuer-backed root.
+Identity says *who*. Authority says *what they may do*. HelixID expresses authority as [W3C Verifiable Credentials](./verifiable-credentials.md).
 
-Two things bound authority:
+Three things bound authority:
 
-- **The ceiling** (the base visa), set by the platform issuer at onboarding, which no downstream credential can widen.
-- **The grant** (the service visa), issued in the service's name after the user consents, which narrows the ceiling to what was actually approved for that one service.
+- **The agent's base visas**: one `CapabilityAttestationCredential` per scope, signed by the agent's account. No service visa can widen them.
+- **The service visas**: a signed delegation chain for one service. The last service visa names the actions the agent is allowed.
+- **The service's catalog**: the scopes the service offers on its tools.
 
-The enforcement value is what both allow: `effectiveScopes`.
+The effective scopes are what all three allow.
 
 ## Layer 3 — Enforcement
 
-A credential nobody checks is decoration. Enforcement happens at the execution boundary — in the service's own handler after `verifyVP()`, or inside the [MCP middleware](../integrations/mcp.md) — before the tool runs.
+A credential nobody checks is decoration. Enforcement happens at the execution boundary, inside the [MCP gate](../integrations/mcp.md), before the tool runs.
 
-`verifyVP()` sends the presentation to a HelixID API, which checks the VP signature, each credential's signature, the validity windows, revocation, the target service, and the delegation chain, and returns the scopes that apply. What it deliberately does **not** do is decide your business rules: the scope a call requires and replay protection are the verifier's own calls, because only the verifier knows its threat model. See [Authorization & Scopes](./authorization-and-scopes.md).
+The agent signs a proof for each request. The gate verifies it in the service's own process: it resolves the agent's DID document and Entity Card, then checks the proof, the base visas, the service visas and revocation status. The HelixID API is not asked whether to allow the call. The gate then checks the scopes the tool needs. See [Authorization & Scopes](./authorization-and-scopes.md).
 
 ## Layer 4 — Audit
 
-Every step of the chain is recordable — issuance, consent, presentation signing, verification, the authorization decision, and the action that followed. The event types are listed in the [HTTP API reference](../sdk/http-api.md).
+Every step is recordable — issuance, consent, verification, the authorization decision, the action that followed, and revocation.
 
-Refusals are recorded as clearly as approvals. An audit trail that only shows successes cannot answer "did anything try and fail?", which is usually the more interesting question. Events are written through an adapter-based `audit_log` store plus structured stdout or file output, and are readable via `GET /v1/audit-log` or the operator Console.
+Refusals are recorded as clearly as approvals. An audit trail that only shows successes cannot answer "did anything try and fail?", which is usually the more interesting question. The gate sends audit events by itself; there is no audit set-up step. See [MCP Integration](../integrations/mcp.md#the-audit-trail).
 
 ## Layer 5 — Revocation
 
-Revocation uses a [Bitstring Status List](./revocation.md): one gzip-compressed, base64url-encoded bitstring covering every credential an issuer has ever signed. Revoking flips one bit.
+Revocation uses a [Bitstring Status List](./revocation.md): one gzip-compressed, base64url-encoded bitstring covering the credentials an issuer has signed. Revoking flips one bit.
 
-This is deliberately a static shared document rather than a per-credential lookup. It is cacheable, it sits well on a CDN, and it does not tell the issuer which credential a verifier was curious about. The trade-off is cache staleness — the window between flipping the bit and every verifier noticing is a real operational parameter, covered in [Performance & Caching](../architecture/performance-and-caching.md).
+This is deliberately a static shared document rather than a per-credential lookup. A verifier can cache it and revalidate it cheaply, and fetching it does not tell the issuer which credential a verifier was curious about. The trade-off is cache staleness — the window between flipping the bit and every verifier noticing is a real operational parameter, covered in [Performance & Caching](../architecture/performance-and-caching.md).
 
 ## Why five and not one
 
