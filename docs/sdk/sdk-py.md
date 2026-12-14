@@ -104,7 +104,7 @@ An agent that holds its own key is enrolled with `helix init`. The package insta
 | --- | --- |
 | `helix init` | `--token` and `--out` (required), `--api-url`, `--did`, `--kid` (default `key-1`), `--no-activate`, `--env-var`, `--json` |
 | `helix custody take` (alias `helix take`) | `--did`, `--out` (required), `--api-url`, `--api-key` (default `$HELIX_API_KEY`), `--admin-key` (default `$HELIX_ADMIN_API_KEY`), `--subject agent\|service\|owner` (default `agent`), `--overlap`, `--json` |
-| `helix connect github` | `--repo` and `--app-user-id` (required), `--access read\|write` (default `read`), `--label`, `--return-url`, `--timeout` (default 600 seconds), `--api-url` |
+| `helix connect github` | `--repo` and `--app-user-id` (required), `--access read\|write` (default `read`), `--label`, `--return-url`, `--timeout` (a whole number of seconds above 0, default 600), `--api-url` |
 | `helix connections list` | `--app-user-id` (required), `--connector`, `--api-url` |
 | `helix connections disconnect` | `--app-user-id` with `--connector`, or `--connection`; `--label`, `--api-url` |
 
@@ -219,7 +219,7 @@ token = connections.get_token(connection=connection["id"], scope=[scope])   # an
 subprocess.run(["git", "clone", "https://github.com/acme/api.git"], env={**os.environ, **kyaos.connections.git_env(token)}, check=True)
 ```
 
-`app_user_id` is your app's own id for the person. Helix doesn't create an account for them, it only remembers which GitHub account they linked. `user_ref` is its earlier name and still works; given with a different value, the call is refused before anything is sent (`ConnectionFlowError`, `helix_code` `invalid_request`).
+`app_user_id` is your app's own id for the person. Helix doesn't create an account for them, it only remembers which GitHub account they linked. `user_ref` is its earlier name and still works; given with a different value, the call is refused before anything is sent (`ConnectionFlowError`, `helix_code` `invalid_request`). The SDK signs `userRef` with the same value next to `appUserId`, and reads an answer with no `outcome` as `link_created`, so it still works with a Helix server from before `appUserId`.
 
 `create_connections_client(helix_url, signer, **options)` returns a `ConnectionsClient`. Its options are `http` (a `requests`-shaped client, default `requests`), `clock`, `sleep` and `timeout` (30 seconds per HTTP answer).
 
@@ -229,21 +229,32 @@ subprocess.run(["git", "clone", "https://github.com/acme/api.git"], env={**os.en
 | `status(connection_id)` | `GET /v1/connections/:id`. |
 | `list(app_user_id, *, connector=None)` | `GET /v1/connections`. The person's live connections held by this agent, newest first. |
 | `wait_until_active(connection, *, timeout_seconds=600.0, interval_seconds=2.0)` | Polls until active. Pass `connect`'s result to return at once for `already_connected`, or a connection id. Raises `connection_not_active` or `connection_timeout`. |
-| `get_token(*, connection=None, connector=None, app_user_id=None, label=None, resource=None, scope=None, grant=None)` | `POST /v1/token`, by connection id or by connector and `app_user_id`. Returns an `UpstreamToken` (`access_token`, `token_type`, `expires_in`, `scopes`) whose `repr` leaves the token out. With `connection` and no `resource`, none is sent and Helix uses the connection's connector's own. |
+| `get_token(*, connection=None, connector=None, app_user_id=None, label=None, resource=None, scope=None, grant=None)` | `POST /v1/token`, by connection id or by connector and `app_user_id`. `scope` is required, for example `[repo_scope("read", "acme/api")]`: left out or empty, it raises `scope_required` ("Name the scope, e.g. repo:read:owner/repo") and sends nothing. A token answer with no token is refused. Returns an `UpstreamToken` (`access_token`, `token_type`, `expires_in`, `scopes`) whose `repr` leaves the token out. With `connection` and no `resource`, none is sent and Helix uses the connection's connector's own. |
 | `revoke(connection_id)` | `DELETE /v1/connections/:id`. |
 | `disconnect(*, connection=None, connector=None, app_user_id=None, label=None)` | One connection by id, or every active one at a connector for that person. |
 
 `kyaos.connections.repo_scope(access, repository)` builds a GitHub scope. `CONNECTOR_RESOURCES` has `github-app` only: GitHub means Helix's GitHub App.
 
-`kyaos.connections.git_env(token)` takes the `UpstreamToken` or its `access_token`, and returns the environment for one `git` or `gh` command: `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_0` / `GIT_CONFIG_VALUE_0` for a per-command `http.https://github.com/.extraheader`, `GIT_TERMINAL_PROMPT=0`, and `GH_TOKEN`. The token never goes in a URL. Get one token per action. See [Use the token with `git` and `gh`](../concepts/connections.md#use-the-token-with-git-and-gh).
+`kyaos.connections.git_env(token)` takes the `UpstreamToken` or its `access_token`, and returns the environment for one `git` or `gh` command: `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_0` / `GIT_CONFIG_VALUE_0` for a per-command `http.https://github.com/.extraheader`, `GIT_TERMINAL_PROMPT=0`, and `GH_TOKEN`. The token never goes in a URL. Merged over an environment that already sets those `GIT_CONFIG_*` variables, it replaces them. Get one token per action. See [Use the token with `git` and `gh`](../concepts/connections.md#use-the-token-with-git-and-gh).
 
-`kyaos.connections.tools(connections, app_user_id)` returns the two chat tools, `list_connections` and `disconnect_connection`, as `ConnectionTool` objects (`name`, `description`, `input_schema`, `execute(arguments)`, and `to_dict()`, an Anthropic tool definition). They behave as in [JavaScript](./sdk-js.md#chat-tools-list_connections-disconnect_connection); a refusal comes back to the model with its `fixUrl`.
+`kyaos.connections.tools(connections, app_user_id)` returns three chat tools, in this order: `list_connections`, `disconnect_connection` and `request_connection`, as `ConnectionTool` objects (`name`, `description`, `input_schema`, `execute(arguments)`, and `to_dict()`, an Anthropic tool definition). They behave as in [JavaScript](./sdk-js.md#chat-tools-list_connections-disconnect_connection-request_connection); a refusal comes back to the model as `{"ok": False, "error", "message", "fixUrl"?}`.
 
-Refusals raise `ConnectionFlowError` (`helix_sdk.errors`, also `kyaos.ConnectionFlowError`) with `reason` (`ConnectionReasons`: `connection_refused`, `connection_not_active`, `connection_timeout`, `connection_unreachable`, `connection_resource_required`), `helix_code`, and `fix_url` when Helix sent a link to the console page that fixes it.
+`request_connection` takes `{"repository": "owner/repo", "access": "read" | "write"}` and calls `connect` for `github-app`. It answers with the link for the user, or "already connected", and never with a token:
+
+```python
+{"ok": True, "status": "link", "authorizationUrl": ..., "expiresAt": ..., "connectionId": ...}  # link_created or link_reused
+{"ok": True, "status": "already_connected", "connectionId": ...}
+```
+
+Its description tells the model to show the link to the user and wait for them, and that `already_connected` means carry on.
+
+Refusals raise `ConnectionFlowError` (`helix_sdk.errors`, also `kyaos.ConnectionFlowError`) with `reason` (`ConnectionReasons`: `connection_refused`, `connection_not_active`, `connection_timeout`, `connection_unreachable`, `connection_resource_required`, `scope_required`), `helix_code`, and `fix_url` when Helix sent a link to the console page that fixes it.
 
 ## Document size limit
 
 Documents that come from outside are refused for their size alone, before they are validated: Entity Cards, credentials and hops, status lists, JWTs and JWS, and audit events. The limit is 1 MiB by default (`helix_sdk.document_limits.DEFAULT_MAX_DOCUMENT_BYTES`). `helix_sdk.document_limits.set_max_document_bytes(n)` changes it for the process (`None` restores the default), and `get_max_document_bytes()` reads it. The status list readers, `helix_sdk.verifier.create_status_list_fetcher` and `validate_json_schema` also take `max_document_bytes`. The refusal codes and messages are the same as in JavaScript (a JWS is `jws_malformed`).
+
+When the SDK fetches a document itself (the status list fetcher, Entity Cards and DID documents, the did:web resolvers, the hand-off's card read), it measures the raw body before parsing it: a declared `content-length` over the limit is refused before the body is read, and a body is read only up to the limit. A fetch function you pass in that returns the raw body as `bytes` is measured the same way; one that returns parsed JSON is measured once parsed.
 
 ## `HelixClient`
 

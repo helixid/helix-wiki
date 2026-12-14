@@ -25,7 +25,7 @@ GitHub is connected through Helix's GitHub App (the `github-app` connector), wit
 1. **Create the agent** in the [console](https://app.helixid.dev), and take its DID and API key.
 2. **Add GitHub to the agent.** On the agent's page, under **Connectors**, choose **Add to this agent** on GitHub, then **Read only** or **Read and write**. This gives the agent the base visas it needs. You don't type any scope.
 3. **Set the environment:** `HELIX_AGENT_DID` and `HELIX_API_KEY`.
-4. **Run the code below.** The first run prints a link for the user. The user approves on Helix's page, signs in at GitHub and installs Helix's GitHub App on the repository. A second run says "Already connected" and goes straight on.
+4. **Run the code below.** The first run prints a link for the user. The user opens it, approves on Helix's page, signs in at GitHub and installs Helix's GitHub App on the repository, all in the same browser. A second run says "Already connected" and goes straight on.
 
 <Tabs groupId="sdk-language">
 <TabItem value="ts" label="TypeScript">
@@ -47,7 +47,7 @@ else console.log(`Open ${started.authorizationUrl} to connect your GitHub`)
 // 2. Wait while the user approves. Already connected, it returns at once.
 const connection = await connections.waitUntilActive(started)
 
-// 3. Get a token each time you need one. Don't store it.
+// 3. Get a token each time you need one, naming its scope. Don't store it.
 const { accessToken } = await connections.getToken({ connection: connection.id }, { scope: [scope] })
 
 // 4. Use it. GitHub refuses anything outside octo-org/website, read only.
@@ -79,7 +79,7 @@ else:
 # 2. Wait while the user approves. Already connected, it returns at once.
 connection = connections.wait_until_active(started)
 
-# 3. Get a token each time you need one. Don't store it.
+# 3. Get a token each time you need one, naming its scope. Don't store it.
 token = connections.get_token(connection=connection["id"], scope=[scope])
 
 # 4. Use it. GitHub refuses anything outside octo-org/website, read only.
@@ -148,7 +148,7 @@ A connection is that link: one person, through your agent, to one account at one
 
 One person can connect several accounts at one connector; a `label` tells them apart (default `default`). Asking for more later — write after read, another repository — adds a connection next to the earlier one.
 
-`userRef` (connections) and `forUser` (consent) are the earlier names of `appUserId`. They still work. Given together with `appUserId`, they must have the same value.
+`userRef` (connections) and `forUser` (consent) are the earlier names of `appUserId`. They still work. Given together with `appUserId`, they must have the same value. The SDKs also sign `userRef` with the same value next to `appUserId`, so a Helix server from before `appUserId` reads the person too.
 
 ## Connectors
 
@@ -169,6 +169,8 @@ There are two kinds of names:
 
 **Read and write also covers read.** A connection the user approved for read and write serves read requests too. A read request gets a read-only token. One token carries one permission, so a single token request cannot ask for read and write together.
 
+**A token names its scope.** Every token request names the scope it is for, such as `repo:read:acme/api`: Helix never picks one. Without a scope the SDKs throw `scope_required` ("Name the scope, e.g. repo:read:owner/repo") and send nothing, and Helix refuses the request with `400 invalid_scope`.
+
 All repositories of one connection must belong to one GitHub account.
 
 ### OAuth 2.0 connectors (`oauth2`)
@@ -182,7 +184,7 @@ Any OAuth 2.0 service can be added as a connector: an operator enters its endpoi
 | `outcome` | When | What you do |
 | --- | --- | --- |
 | `link_created` | A new link. | Show `authorizationUrl` to the user. |
-| `link_reused` | A link for the same request (connector, person, label, scopes and return URL) is still waiting. | Nothing new: you get the same `authorizationUrl` again, so asking twice never sends the user two links. |
+| `link_reused` | A link for the same request (connector, person, label, scopes and return URL) is still waiting, with at least 2 minutes left (or half its lifetime, if shorter). | Nothing new: you get the same `authorizationUrl` again, so asking twice never sends the user two links. A link closer to expiry is replaced by a new one. |
 | `already_connected` | An active connection already covers everything you asked (a write connection covers read). | Nothing. There is no link and nothing for the user to do. |
 
 So an agent can call `connect` every time it starts. `waitUntilActive` (`wait_until_active`) takes `connect`'s result and returns at once when it was `already_connected`.
@@ -199,7 +201,7 @@ The return URL must exactly match one of the agent's **allowed return URLs**, wh
 - `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]` for local development;
 - no user name or password in the URL, no `#fragment`, at most 2048 characters.
 
-A return URL that is not on the list is refused with `400 return_url_not_allowed`, with a fix link to the agent's page.
+A return URL that is not on the list is refused with `400 return_url_not_allowed`, with a fix link to the agent's page. Helix checks the list again when it sends the user back: a URL removed from it since gets Helix's own page instead.
 
 ## What the user sees
 
@@ -210,6 +212,8 @@ The agent shows the user the link it was given. It opens HelixID's page **Connec
 - **At least one item must stay ticked.** With none ticked, **Continue** counts as **Decline**.
 
 The service visa and the connection get exactly what the user kept. The agent asks once for read and write, and the user keeps it or lowers it. The page also says when the link expires, in minutes and as a UTC time.
+
+**The same browser, from start to end.** Opening the link ties the connection to that browser. Continue, Decline, the GitHub App install step and the return from GitHub must all happen in it. Anywhere else, the user sees a page titled **Open the link in the same browser** (`403 connection_browser_mismatch`), which asks them to open the agent's link again in that browser and go on from there. Opening the link again in another browser moves it there. A form sent from another site is refused with `403 connection_cross_site`. This way the link alone, which the agent also holds, cannot approve anything.
 
 **Continue** sends the user to the connector's own sign-in. For GitHub, HelixID then checks that the App's installation covers every repository kept. When it does not yet, HelixID shows a page listing the missing repositories with a link to install or configure the App on GitHub ("Pick only these repositories"); the user comes back and presses **Continue** again.
 
@@ -224,6 +228,8 @@ A refusal is a `ConnectionFlowError` with Helix's code in `helixCode` (`helix_co
 | The connection was revoked | `connection_inactive`, `grant_revoked` | **Linked accounts**, filtered to the agent |
 | The account's email is not verified | `EMAIL_NOT_VERIFIED` | The verify-email page |
 | The return URL is not allowed | `return_url_not_allowed` | The agent's page |
+
+Other refusals of the token request include `400 invalid_scope`, for a request that names no scope or a scope the connector does not have.
 
 Show the link to the agent's owner, not to the person using the agent.
 
@@ -267,7 +273,7 @@ Get one token per action (`getToken` / `get_token`), and never reuse it.
 - **`gh`:** pass it as `GH_TOKEN`.
 - **The GitHub API:** send `Authorization: Bearer <token>`.
 
-`kyaos.connections.gitEnv(token)` (`git_env(token)` in Python) returns the environment for both `git` and `gh`:
+`kyaos.connections.gitEnv(token)` (`git_env(token)` in Python) returns the environment for both `git` and `gh`. It sets `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0` and `GIT_CONFIG_VALUE_0`, so if your environment already passes git config through those variables, merging it replaces them:
 
 | Variable | Value |
 | --- | --- |
@@ -314,7 +320,7 @@ Every call to Helix is a request the agent signs with its own DID key, and the t
 | `status(connectionId)` | `status(connection_id)` | The connection: `pending`, `authorizing`, `active`, `denied`, `expired` or `revoked`. |
 | `list(appUserId, { connector? })` | `list(app_user_id, connector=)` | The person's live connections held by this agent, newest first. |
 | `waitUntilActive(result \| id, { timeoutMs?, intervalMs? })` | `wait_until_active(result \| id, timeout_seconds=, interval_seconds=)` | Waits until the user finished, up to 10 minutes by default. At once for `already_connected`. |
-| `getToken(target, { resource?, scope?, grant? })` | `get_token(connection= \| connector= + app_user_id=, scope=, resource=, grant=)` | A token for one use. By connector and `appUserId`, HelixID uses the newest connection whose service visa covers `scope`. |
+| `getToken(target, { scope, resource?, grant? })` | `get_token(connection= \| connector= + app_user_id=, scope=, resource=, grant=)` | A token for one use. `scope` is required: without it, `scope_required` and nothing is sent. By connector and `appUserId`, HelixID uses the newest connection whose service visa covers `scope`. |
 | `revoke(connectionId)` | `revoke(connection_id)` | Revokes one connection. |
 | `disconnect(target)` | `disconnect(connection= \| connector= + app_user_id=, label=)` | Revokes one connection by id, or every active one at a connector for that person. |
 
@@ -322,14 +328,17 @@ With `{ connection }` and no `resource`, HelixID uses the connection's connector
 
 ### Chat tools
 
-`kyaos.connections.tools(client, { appUserId })` (`tools(client, app_user_id)` in Python) gives the agent's model two tools, so a user can say "disconnect my GitHub" without the developer writing that path. They never throw for something HelixID refused: they return `{ ok: false, error, message, fixUrl? }`.
+`kyaos.connections.tools(client, { appUserId })` (`tools(client, app_user_id)` in Python) gives the agent's model three tools, in this order: `list_connections`, `disconnect_connection` and `request_connection`. With them a user can say "connect my GitHub for acme/api" or "disconnect my GitHub" without the developer writing that path. They never throw for something HelixID refused: they return `{ ok: false, error, message, fixUrl? }`.
 
 - **`list_connections`** — input `{connector?}`. Returns `{ok: true, connections: [{connector, label, account, status, scopes}]}`.
 - **`disconnect_connection`** — input `{connector?, label?}`, both optional.
   - With no `connector`, it looks at the person's active connections. With exactly one connected account (one connector and label; a read and a later write service visa there count as one), it disconnects it. With several, it returns `{ok: false, error: 'connector_required', connections: [...]}` so the model can ask which one. With none, it returns `{ok: false, error: 'connection_not_found'}`.
   - On success it returns `{ok: true, disconnected: [...], upstreamRevoked}`. HelixID revokes the service visas and the upstream tokens.
 
-There is no "connect" chat tool.
+- **`request_connection`** — input `{repository, access}`, both required: `repository` as `owner/repo`, `access` `read` (clone and fetch) or `write` (also push). It calls `connect` for GitHub with the tools' `appUserId`. It never returns a token.
+  - `{ok: true, status: 'link', authorizationUrl, expiresAt, connectionId}` (a new or reused link): the model shows `authorizationUrl` to the user, asks them to open it, approve on Helix and sign in at GitHub, and waits until they say they are done before using the repository. The link stops working at `expiresAt`.
+  - `{ok: true, status: 'already_connected', connectionId}`: the user already connected it. The model carries on; there is nothing for the user to do.
+  - The tool's description tells the model this, and to ask for write only when it needs to push.
 
 ## From the command line
 
@@ -360,11 +369,13 @@ Each agent has its own page (from **Agent page** on its passport, the registry's
 
 - **Connectors**, the main part. Every connector the operator turned on is listed, with **Add to this agent**.
   - GitHub asks for a level: **Read only** or **Read and write**. Another connector asks which of its scopes to tick.
-  - **Change level** (or **Change scopes**) changes it. Lowering read and write to read only revokes the write base visa; the connections stay, so reads keep working and pushes stop.
-  - **Remove** revokes the connector's base visas and ends the agent's connections for it at once. Its users must connect again.
+  - **Change level** (or **Change scopes**) changes it. Lowering read and write to read only revokes the write base visa, and at once the write tokens already handed out. The connections stay: token requests that name a read scope keep working, and write requests are refused with `capability_missing`. If a hand-typed `github:repo:write` base visa remains, the agent can still push: its write tokens are not revoked, and the console says so. Raising back to read and write needs no new approval from the user.
+  - When the agent also holds a hand-typed base visa beside an added connector, the connector shows a note, for example "This agent also has `github:repo:write` as a manual base visa, so it can still push.", with **Remove manual base visa**.
+  - **Remove** revokes the connector's base visas and ends the agent's connections for it at once. Its users must connect again. If a connection could not be ended, the connector stays listed as incomplete; removing it again ends the rest.
+  - One change at a time: while another change to the same connector on the same agent is running, a second one waits, and after 15 seconds is refused with `409 CONNECTOR_CHANGE_IN_PROGRESS`.
   - When the agent already holds a matching scope typed by hand, the connector shows as **Available (manual scope)**. **Add** turns it into a connector-managed one, without issuing a second base visa.
   - A connector the operator has turned off since can only be removed. A revoked agent gets no **Add** or **Change**.
-- **What it holds**: the agent's base visas and service visas. A base visa a connector added is marked "added by the GitHub connector" (also on the passport). It has no **Remove** button: change it through the connector.
+- **What it holds**: the agent's base visas and service visas. A base visa a connector added is marked "added by the GitHub connector" (also on the passport). It has no **Remove** button; **Change in Connectors** jumps to that connector and highlights it.
 - **Allowed return URLs**: the list `returnUrl` must match, up to 20.
 - **Linked accounts**: this agent's, with **Revoke**, in a side column, with a link to the filtered **Linked accounts** tab.
 
@@ -374,11 +385,13 @@ Revoking a connector-managed scope by hand is refused with `409 CONNECTOR_MANAGE
 
 ### Agent onboarding
 
-When you onboard an agent, **Advanced settings** has **Add connectors to this agent**, with the same choices. They are added right away when the agent is active at once. An agent still waiting for `helix init` or its own hosting gets them later, on its page, once it is active. The scope box stays free text, and may stay empty once a connector is chosen.
+When you onboard an agent, **Advanced settings** has **Add connectors to this agent**, with the same choices. They are added right away when the agent is active at once. For an agent still waiting for `helix init` or its own hosting, the console says to add them on its page once it is active. The scope box stays free text, and may stay empty once a connector is chosen.
+
+Helix itself takes connectors for an agent that holds its own key before it is active: they are recorded as added (`pendingActivation`) and nothing is issued yet. When the agent becomes active, through `helix init` or once its own-hosted documents resolve, Helix issues their base visas, marked as added by the connector. If that fails, activation still goes ahead, and the connector shows as incomplete until **Repair**. An own-hosted agent's card is made at enrollment, so these base visas show on the card it published only after the owner publishes it again.
 
 ### Fix links
 
-Wherever the console shows a refusal that carries a fix link, a **Fix this** link follows the message.
+Wherever the console shows a refusal that carries a fix link, a **Fix this** link follows the message. A fix link opened while signed out leads to the same page after sign-in.
 
 ## Ending a connection
 

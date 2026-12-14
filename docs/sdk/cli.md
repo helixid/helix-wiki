@@ -30,7 +30,7 @@ The Python SDK installs a `helix` command too, with `init`, `custody take`, `con
 | `helix vc issue` | Sign a `HelixAgentCredential` for an agent DID with the issuer wallet, and assign it an index in the status list file. | `--agent-did <did>`, `--scopes <csv>`, `--expires <duration>`, `--status-list <path>`, `--base-url <url>`, `--wallet <path>` | `--output <path>` (stdout if omitted), `--max-delegation-depth <depth>` (default `1`) |
 | `helix revoke` | Revoke a credential by flipping its bit in the status list file. | `--vc-id <vcId>`, `--status-list <path>`, `--wallet <path>` | None |
 | `helix agent onboard` | The legacy enrollment route (`POST /v1/onboard`): redeem an enrollment token minted with `POST /v1/enrollment-tokens` (self-hosted only; the hosted API does not serve this route). HelixID generates and keeps the agent's key; no file is written and no API key is needed. Prints the agent's DID and credential id. New agents are created in the console, or with `helix init`. | `--token <token>` | `--api-url <url>`, `--domains <csv>` (domains this agent will call) |
-| `helix connect <connector>` | Check a connection end to end, as the agent: print the consent link (or "already connected"), wait for the user, then make one read-only GitHub call with a token. Never prints the token. `<connector>` is `github`. See [Connections](#connections). | `--repo <owner/repo>`, `--app-user-id <id>` | `--access <read\|write>` (default `read`), `--label <label>`, `--return-url <url>`, `--timeout <seconds>` (default `600`), `--api-url <url>` |
+| `helix connect <connector>` | Check a connection end to end, as the agent: print the consent link (or "already connected"), wait for the user, then make one read-only GitHub call with a token. Never prints the token. `<connector>` is `github`. See [Connections](#connections). | `--repo <owner/repo>`, `--app-user-id <id>` | `--access <read\|write>` (default `read`), `--label <label>`, `--return-url <url>`, `--timeout <seconds>` (a whole number above 0, default `600`), `--api-url <url>` |
 | `helix connections list` | The person's connections held by this agent (active, or still being linked). | `--app-user-id <id>` | `--connector <name>` (for example `github`), `--api-url <url>` |
 | `helix connections disconnect` | Disconnect: Helix revokes the person's service visas and the upstream tokens. | `--app-user-id <id>` with `--connector <name>`, or `--connection <id>` | `--label <label>`, `--api-url <url>` |
 | `helix wallet inspect` | Print a wallet's DID, public key and stored credentials. Never prints the private key. | `--wallet <path>` | None |
@@ -69,7 +69,7 @@ helix connect github --repo acme/api --access read --app-user-id u_42
 1. It asks Helix to connect the person's GitHub for that repository.
 2. It prints the consent link, or "already connected" when an active connection already covers it. A second run asks the person for nothing.
 3. It waits while the person approves on Helix and signs in at GitHub.
-4. It gets a token and makes one harmless GitHub call with it: it reads the repository's metadata.
+4. It gets a read-only token and makes one harmless GitHub call with it: it reads the repository's metadata. With `--access write` the connection is for read and write, but the check still asks for a read-only token.
 5. It prints success, or Helix's exact refusal with the console link that fixes it, as `Fix it here: <link>`. For example, an agent whose base visas lack `github:repo:write` gets a link to its Connectors section.
 
 **The token is never printed.**
@@ -77,6 +77,8 @@ helix connect github --repo acme/api --access read --app-user-id u_42
 - `--app-user-id` is your app's own id for the person. Helix doesn't create an account for them, it only remembers which GitHub account they linked.
 - `--access write` asks for read and write. Read and write also covers read.
 - `--return-url` must be one of the agent's allowed return URLs.
+- `--timeout` is how long to wait for the person: a whole number of seconds above 0, default 600. Anything else is refused.
+- The person must open the link, approve and finish at GitHub in the same browser.
 - A link nobody finishes expires after 10 minutes, and any GitHub token it picked up is revoked and deleted.
 
 ```bash

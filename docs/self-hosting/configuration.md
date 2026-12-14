@@ -235,21 +235,7 @@ Every audit event enters through the server's audit recorder, which keeps a sign
 | `HEDERA_MOCK` | `true` swaps in an in-memory Hedera client. Tests only. |
 | `HEDERA_E2E_TESTNET` | Default `false`. Allows the end-to-end tests to write to Hedera testnet. **Never `true` in standard CI pipelines.** |
 
-The config schema also defines variables for the hosted service (`HOSTED_*` other than `HOSTED_KEY_ENCRYPTION_KEY`, `GOOGLE_*`, `TURNSTILE_SECRET_KEY`). The self-hosted server does not read them. The ones that matter for connections are below.
-
-## Hosted service settings
-
-The hosted service's server reads these, and so does an enterprise install of it run on your own infrastructure. The open-source `helixid` server has no accounts and no connections, and does not read them.
-
-| Variable | Default | Bounds | Notes |
-| --- | --- | --- | --- |
-| `HOSTED_CONSOLE_BASE_URL` | `https://app.helixid.dev` | A URL | Where the console is served. Used to build email-verification links, and the fix links that refusals carry (`error.fixUrl`, or `error_uri` from the token endpoint): the agent's page, its Connectors section, Linked accounts and the verify page. An install with its own console sets its own, so its fix links point there. See [Fix links in refusals](../sdk/http-api.md#fix-links-in-refusals). |
-| `CONNECTION_EXPIRY_SWEEP_ENABLED` | `true` | `true`, `false` (also `1`/`0`, `yes`/`no`, `on`/`off`) | Runs the background sweep that expires connection links nobody finished: the consent page, the sign-in, or the GitHub App install step. Without it, such a link expires only when it is next read. |
-| `CONNECTION_EXPIRY_SWEEP_INTERVAL_SECONDS` | `60` | 1–86400 | How often the sweep runs. |
-
-A connection link expires 10 minutes after it was made. When the sweep (or the next read) expires one, any GitHub token it picked up is revoked at GitHub and deleted. The sweep is safe with several API instances. A malformed value stops the server at startup.
-
-There is no GitHub OAuth App setting. GitHub is connected through Helix's GitHub App, which a Helix operator adds as a connector on the console's **Operator** page. See [Connections](../concepts/connections.md).
+The config schema also defines variables for the hosted service (`HOSTED_*` other than `HOSTED_KEY_ENCRYPTION_KEY`, `GOOGLE_*`, `TURNSTILE_SECRET_KEY`). The self-hosted server does not read them. The settings of the hosted service's server, such as the console link and the connection expiry sweep, are in [Enterprise server settings](./enterprise-server-settings.md).
 
 ## Demo environments
 
