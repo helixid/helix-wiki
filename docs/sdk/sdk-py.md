@@ -3,12 +3,12 @@ id: sdk-py
 title: "helixid-sdk-py"
 sidebar_label: Python SDK
 sidebar_position: 2
-description: The HelixID Python SDK — signers, the per-request proof, the MCP client transport, consent, hand-offs, HelixClient, the helix CLI, and the LangChain, CrewAI and MCP middleware packages.
+description: The HelixID Python SDK — signers, the per-request proof, the MCP client transport, consent, hand-offs, connections, HelixClient, the helix CLI, and the LangChain, CrewAI and MCP middleware packages.
 ---
 
 # `helixid-sdk-py`
 
-The Python SDK. One distribution, four import packages. Install it in the agent, to sign each request, and in the service, to verify it. This page describes version 5.0.0.
+The Python SDK. One distribution, four import packages. Install it in the agent, to sign each request, and in the service, to verify it. This page describes version 6.1.0.
 
 ```bash
 pip install helixid-sdk-py
@@ -37,8 +37,8 @@ The base package supports Python 3.9 (`requires-python = ">=3.9"`). The `mcp`, `
 
 The SDK is synchronous (built on `requests`); the MCP transport and `HelixMcpGate` are async. It mirrors [`@helixid/sdk-js`](./sdk-js.md): same names in snake case, same wire format.
 
-:::note[No connections in Python]
-The Python SDK has no connections client. Linking a user's upstream account (GitHub) through Helix, and the `list_connections` / `disconnect_connection` tools, exist only in [`@helixid/sdk-js`](./sdk-js.md#upstream-accounts-kyaosconnections) (`kyaos.connections`).
+:::note[New in 6.1.0]
+[Connections](#upstream-accounts-kyaosconnections) (`kyaos.connections`, with `git_env` and the chat tools), `app_user_id` in place of `for_user`, the [document size limit](#document-size-limit), and the `helix connect` and `helix connections` commands.
 :::
 
 ## The model: the agent signs each request
@@ -98,14 +98,19 @@ The constructor is `EnvSigner(did=None, kid=None, env_var="HELIX_SIGNING_KEY", e
 
 ## The `helix` command
 
-An agent that holds its own key is enrolled with `helix init`. The package installs a `helix` console script (renamed from `helix-custody` in 4.0.0) with the same commands and options as the JavaScript [`helix`](./cli.md#onboarding-an-agent-that-holds-its-own-key) for custody. It also runs as `python -m helix_sdk.custody`.
+An agent that holds its own key is enrolled with `helix init`. The package installs a `helix` console script (renamed from `helix-custody` in 4.0.0) with the same commands and options as the JavaScript [`helix`](./cli.md#onboarding-an-agent-that-holds-its-own-key) for custody and [connections](./cli.md#connections). It also runs as `python -m helix_sdk.custody`.
 
 | Command | Flags |
 | --- | --- |
 | `helix init` | `--token` and `--out` (required), `--api-url`, `--did`, `--kid` (default `key-1`), `--no-activate`, `--env-var`, `--json` |
 | `helix custody take` (alias `helix take`) | `--did`, `--out` (required), `--api-url`, `--api-key` (default `$HELIX_API_KEY`), `--admin-key` (default `$HELIX_ADMIN_API_KEY`), `--subject agent\|service\|owner` (default `agent`), `--overlap`, `--json` |
+| `helix connect github` | `--repo` and `--app-user-id` (required), `--access read\|write` (default `read`), `--label`, `--return-url`, `--timeout` (default 600 seconds), `--api-url` |
+| `helix connections list` | `--app-user-id` (required), `--connector`, `--api-url` |
+| `helix connections disconnect` | `--app-user-id` with `--connector`, or `--connection`; `--label`, `--api-url` |
 
 `--api-url` defaults to `$HELIX_API_URL`, else `$API_BASE_URL`, else `http://localhost:3000`. On the hosted API, `helix custody take` needs the agent's own API key: a service or owner key is refused. `helix init` writes `did.json`, `card.json`, `signing-key.env` (mode 0600, holding `HELIX_AGENT_DID` and `HELIX_SIGNING_KEY`) and `helix-agent.json`. The exit code is 0 when the command ran (also when the agent still waits for its documents), 1 with the error on stderr. The same steps are the functions `helix_init` and `change_to_self_custody`. HelixID activates an agent on your own domain by itself once its documents resolve (see [Hosting the documents on your own domain](./cli.md#hosting-the-documents-on-your-own-domain)). To check at a time you choose, call `activate_agent`, which calls `POST /v1/agents/:did/activate`, or click **Check now** in the console.
+
+`helix connect` and `helix connections` run as the agent: `HELIX_AGENT_DID` with `HELIX_API_KEY`, or with `HELIX_SIGNING_KEY` for an agent that holds its own key. Their `--api-url` defaults to `$HELIX_API_URL`, else `https://api.helixid.dev`. `helix connect github --repo acme/api --access read --app-user-id u_42` prints the consent link (or "already connected"), waits for the user, gets a token and makes one harmless GitHub call, then prints success or Helix's refusal with its fix link. It never prints the token. See [Connections](./cli.md#connections) on the CLI page.
 
 The DID, wallet, status-list and credential commands of the JavaScript CLI have no Python equivalent.
 
@@ -147,7 +152,7 @@ A proof is bound to one request body and one service. It carries a nonce and liv
 from mcp import Client
 from helix_sdk import helix_transport
 
-async with Client(helix_transport("https://orders.example/mcp", user="ada")) as client:
+async with Client(helix_transport("https://orders.example/mcp", app_user_id="ada")) as client:
     result = await client.call_tool("lookup_order", {"orderId": "o-1"})
 ```
 
@@ -156,7 +161,7 @@ async with Client(helix_transport("https://orders.example/mcp", user="ada")) as 
 - **Signer.** Default from the environment: `HELIX_SIGNING_KEY` set → `EnvSigner.from_env()`; else `HELIX_API_KEY` set → `HelixCustodialSigner()`; else it raises.
 - **Service DID.** Read from the service's `/.well-known/mcp`. Pass `service_did` to skip that.
 - **Signed answers.** When the service says it signs its answers, an answer whose signature does not hold is a JSON-RPC error (code `-32603`). `require_signed_answers` overrides.
-- **Consent.** The call returns a normal tool result asking the user to open the link and approve, then ask again. The next call carries the service visa. The user label option is `user` (passed on as `call_with_consent(user=...)`); without one, a service that asks for consent makes the call fail with `for_user_required`.
+- **Consent.** The call returns a normal tool result asking the user to open the link and approve, then ask again. The next call carries the service visa. The option for the user is `app_user_id`, your app's own id for them (`user` is its earlier name); without one, a service that asks for consent makes the call fail with `for_user_required`.
 
 Other options: `grants`, `on_authorization_required`, `resolve_did`, `env`, `headers`, `http`, `on_error`, `clock`, `timeout` (default 30 s).
 
@@ -171,16 +176,17 @@ result = kyaos.consent.call_with_consent(
     service_did="did:web:orders.example.com",
     send=send,                # sends one signed tools/call, returns the JSON-RPC result; raises with .status on a refusal
     resolve_did=resolve_did,  # resolves the service's DID document
-    for_user="ada",           # your own label for the user
+    app_user_id="ada",        # your app's own id for the user
     on_authorization_required=lambda prompt: print(f"Open {prompt.authorization_url} to allow this"),
 )
 ```
 
-`call_with_consent(call, *, signer, service_did, send, resolve_did, grants=None, for_user=None, user=None, on_authorization_required=None, wait_for_user=True, timeout_seconds=300.0, interval_seconds=1.0, http=None, sleep=time.sleep, clock=None)` returns `CalledWithConsent(status="ok")` or, with `wait_for_user=False`, `AuthorizationRequired(status="authorization_required", authorization_url, scopes, expires_at, message, helix_consent)`.
+`call_with_consent(call, *, signer, service_did, send, resolve_did, grants=None, app_user_id=None, for_user=None, user=None, on_authorization_required=None, wait_for_user=True, timeout_seconds=300.0, interval_seconds=1.0, http=None, sleep=time.sleep, clock=None)` returns `CalledWithConsent(status="ok")` or, with `wait_for_user=False`, `AuthorizationRequired(status="authorization_required", authorization_url, scopes, expires_at, message, helix_consent)`.
 
-- `for_user` (older name `user`) is required once the service asks for consent; without it the call raises `ConsentFlowError` with reason `for_user_required`.
+- `app_user_id` is required once the service asks for consent; without it the call raises `ConsentFlowError` with reason `for_user_required`. `for_user` and `user` are its earlier names and still work; given with a different value, the call raises `ConsentFlowError` with reason `app_user_id_conflict`.
+- A consent refusal carries `fix_url` when Helix sent a link to the console page that fixes it.
 - It checks the service's signature on the challenge, and that the Helix the challenge names is one the service's DID document names (`helix_url_mismatch` otherwise).
-- It reads back a service visa the user already gave, filed at Helix under the `for_user` label, so a restart needs no new prompt.
+- It reads back a service visa the user already gave, filed at Helix under `app_user_id`, so a restart needs no new prompt.
 - A 401 or 403 with a held service visa drops the service visa and retries once without it.
 
 `ConsentGrants` is the in-memory cache, per service and user; nothing is written to disk. Lower-level helpers mirror the JavaScript SDK: `find_consent_grants`, `find_filed_consent_grants`, `find_challenge_consent`, `await_challenge_consent`, `list_consent_grants`, `withdraw_consent`, and on the service side `create_consent_request`, `sign_consent_pass` (120 s at most) and `consent_page_url`.
@@ -192,6 +198,52 @@ result = kyaos.consent.call_with_consent(
 `kyaos.hand_off(helix_url, signer, invoker, scopes, *, chain=None, service_did=None, valid_until=None, caveats=None, sign_own_list=None, http=None, resolve_card=None, check_depth=True, now=None)` signs a service visa for another agent with the agent's own signer and has Helix keep a copy. It returns `{"link", "chain"}`. It checks the `maxDelegationDepth` limits first. `service_did` is required without `chain`; `valid_until` defaults to the parent service visa's end, or one hour for a hand-off of the agent's own. A refusal raises `HandOffError` with `step` (`depth`, `entry`, `list`, `copy`).
 
 `kyaos.registry.create_registry_client()` returns a client with `find_agents(q)`, `lookup(did)` and `resolve(url, expected_did=None)` (checks a service's DID from its `/.well-known/mcp`). `kyaos.registry.publish(signer, helix_url=None)` registers a discoverable agent that holds its own key.
+
+## Upstream accounts: `kyaos.connections`
+
+On the hosted service, an agent can link its user's upstream account (GitHub first) through Helix, and ask Helix for a token each time it needs the upstream API. Only an agent is needed: no service, no service API key and no gate. How connections work, what the user sees, and the console side are in [Connections](../concepts/connections.md), with TypeScript and Python side by side.
+
+```python
+import os, subprocess
+from helix_sdk import HelixCustodialSigner, kyaos
+
+connections = kyaos.connections.create_connections_client("https://api.helixid.dev", HelixCustodialSigner())
+scope = kyaos.connections.repo_scope("read", "acme/api")
+
+started = connections.connect("github-app", [scope], app_user_id="u_42")
+if started["outcome"] != "already_connected":
+    print(f"Open {started['authorizationUrl']}")
+connection = connections.wait_until_active(started)   # at once when already_connected
+
+token = connections.get_token(connection=connection["id"], scope=[scope])   # an UpstreamToken
+subprocess.run(["git", "clone", "https://github.com/acme/api.git"], env={**os.environ, **kyaos.connections.git_env(token)}, check=True)
+```
+
+`app_user_id` is your app's own id for the person. Helix doesn't create an account for them, it only remembers which GitHub account they linked. `user_ref` is its earlier name and still works; given with a different value, the call is refused before anything is sent (`ConnectionFlowError`, `helix_code` `invalid_request`).
+
+`create_connections_client(helix_url, signer, **options)` returns a `ConnectionsClient`. Its options are `http` (a `requests`-shaped client, default `requests`), `clock`, `sleep` and `timeout` (30 seconds per HTTP answer).
+
+| Method | What it does |
+| --- | --- |
+| `connect(connector, scopes, app_user_id=None, *, label=None, return_url=None)` | `POST /v1/connections`. Returns a dict with `outcome`: `link_created`, `link_reused` (both with `authorizationUrl` and `expiresAt`) or `already_connected` (no link). `ConnectOutcomes` names the three. `return_url` must be one of the agent's allowed return URLs. |
+| `status(connection_id)` | `GET /v1/connections/:id`. |
+| `list(app_user_id, *, connector=None)` | `GET /v1/connections`. The person's live connections held by this agent, newest first. |
+| `wait_until_active(connection, *, timeout_seconds=600.0, interval_seconds=2.0)` | Polls until active. Pass `connect`'s result to return at once for `already_connected`, or a connection id. Raises `connection_not_active` or `connection_timeout`. |
+| `get_token(*, connection=None, connector=None, app_user_id=None, label=None, resource=None, scope=None, grant=None)` | `POST /v1/token`, by connection id or by connector and `app_user_id`. Returns an `UpstreamToken` (`access_token`, `token_type`, `expires_in`, `scopes`) whose `repr` leaves the token out. With `connection` and no `resource`, none is sent and Helix uses the connection's connector's own. |
+| `revoke(connection_id)` | `DELETE /v1/connections/:id`. |
+| `disconnect(*, connection=None, connector=None, app_user_id=None, label=None)` | One connection by id, or every active one at a connector for that person. |
+
+`kyaos.connections.repo_scope(access, repository)` builds a GitHub scope. `CONNECTOR_RESOURCES` has `github-app` only: GitHub means Helix's GitHub App.
+
+`kyaos.connections.git_env(token)` takes the `UpstreamToken` or its `access_token`, and returns the environment for one `git` or `gh` command: `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_0` / `GIT_CONFIG_VALUE_0` for a per-command `http.https://github.com/.extraheader`, `GIT_TERMINAL_PROMPT=0`, and `GH_TOKEN`. The token never goes in a URL. Get one token per action. See [Use the token with `git` and `gh`](../concepts/connections.md#use-the-token-with-git-and-gh).
+
+`kyaos.connections.tools(connections, app_user_id)` returns the two chat tools, `list_connections` and `disconnect_connection`, as `ConnectionTool` objects (`name`, `description`, `input_schema`, `execute(arguments)`, and `to_dict()`, an Anthropic tool definition). They behave as in [JavaScript](./sdk-js.md#chat-tools-list_connections-disconnect_connection); a refusal comes back to the model with its `fixUrl`.
+
+Refusals raise `ConnectionFlowError` (`helix_sdk.errors`, also `kyaos.ConnectionFlowError`) with `reason` (`ConnectionReasons`: `connection_refused`, `connection_not_active`, `connection_timeout`, `connection_unreachable`, `connection_resource_required`), `helix_code`, and `fix_url` when Helix sent a link to the console page that fixes it.
+
+## Document size limit
+
+Documents that come from outside are refused for their size alone, before they are validated: Entity Cards, credentials and hops, status lists, JWTs and JWS, and audit events. The limit is 1 MiB by default (`helix_sdk.document_limits.DEFAULT_MAX_DOCUMENT_BYTES`). `helix_sdk.document_limits.set_max_document_bytes(n)` changes it for the process (`None` restores the default), and `get_max_document_bytes()` reads it. The status list readers, `helix_sdk.verifier.create_status_list_fetcher` and `validate_json_schema` also take `max_document_bytes`. The refusal codes and messages are the same as in JavaScript (a JWS is `jws_malformed`).
 
 ## `HelixClient`
 

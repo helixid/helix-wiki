@@ -314,7 +314,7 @@ const result = await kyaos.consent.callWithConsent(
     serviceDid: 'did:web:orders.example.com',
     send,
     resolveDid: kyaos.verifier.createDidResolver(), // resolves the service's DID document
-    forUser: 'ada',                                // your own label for the user
+    appUserId: 'ada',                              // your app's own id for the user
     onAuthorizationRequired: ({ authorizationUrl }) => console.log(`Ask the user to open ${authorizationUrl}`),
   },
 )
@@ -351,7 +351,7 @@ result = kyaos.consent.call_with_consent(
     service_did="did:web:orders.example.com",
     send=send,
     resolve_did=kyaos.verifier.create_did_resolver(),   # resolves the service's DID document
-    for_user="ada",                                     # your own label for the user
+    app_user_id="ada",                                  # your app's own id for the user
     on_authorization_required=lambda prompt: print(f"Ask the user to open {prompt.authorization_url}"),
 )
 ```
@@ -359,8 +359,8 @@ result = kyaos.consent.call_with_consent(
 </TabItem>
 </Tabs>
 
-There is no chain file to keep. The service visa is held in memory per user and service, and filed at Helix under the `forUser` label (`for_user` in Python), so after a restart the SDK finds it again. Once a service asks for consent, a call without that label fails with `ConsentFlowError` reason `for_user_required`. Pass `waitForUser: false` (`wait_for_user=False`) to get `status: 'authorization_required'` and the link back at once; the next call picks the service visa up after the user approved.
+There is no chain file to keep. The service visa is held in memory per user and service, and filed at Helix under `appUserId` (`app_user_id` in Python; `forUser` and `for_user` are the earlier names and still work), so after a restart the SDK finds it again. Once a service asks for consent, a call without it fails with `ConsentFlowError` reason `for_user_required`. Pass `waitForUser: false` (`wait_for_user=False`) to get `status: 'authorization_required'` and the link back at once; the next call picks the service visa up after the user approved.
 
-An agent that uses the official MCP client can connect through `helixTransport` (`helix_transport` in Python) instead. It signs every call and runs the same loop inside, with the user label passed as `user`.
+An agent that uses the official MCP client can connect through `helixTransport` (`helix_transport` in Python) instead. It signs every call and runs the same loop inside, with the user's id passed as `appUserId` (`app_user_id`).
 
 See [Delegation & Service Visas](../concepts/delegation.md) for how service visas are issued, handed on to other agents, and revoked.

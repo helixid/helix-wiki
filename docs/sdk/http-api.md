@@ -3,7 +3,7 @@ id: http-api
 title: HTTP API
 sidebar_label: HTTP API
 sidebar_position: 8
-description: The HelixID HTTP routes — agents and key custody, services, consent, service visas, verification, credentials, status lists, revocation, registry, and audit.
+description: The HelixID HTTP routes — agents and key custody, services, consent, service visas, verification, credentials, status lists, revocation, registry, audit, and the hosted service's connections.
 ---
 
 # HTTP API
@@ -122,6 +122,8 @@ A user gives an agent a service visa at Helix's consent page. The service signs 
 | `POST` | `/v1/consent/keys/shred` | **admin** | None. | `{ shredded }`. Runs the user-key shred job now. |
 | `GET` | `/consent/:id?pass=<jws>` | Consent pass | A pass the service signed (`helix-consent-pass+jwt`, at most 120 seconds, used once). | The consent page (HTML). The pass starts a page session (cookie) and redirects to the page without it. Without a pass or a session: `403`, a page that says to start at the service. |
 | `POST` | `/consent/:id/approve`, `/consent/:id/deny` | Page session | Form posts from the page only. | `303` to the service's `returnUrl` with `?consent=approved` or `denied`, or a short HTML page. |
+
+In the agent's signed lookups (`POST /v1/consent/grants` and `POST /v1/consent/challenges`), the agent names the person it acts for by its own id for them, `appUserId`. From core 6.1.0; `forUser`, its earlier name, is still read. Both with different values are refused with `400 CONSENT_REQUEST_INVALID`. Helix keeps only a salted hash of the value, so a service visa filed under `forUser` is found under `appUserId` and the other way round. `serviceUserId`, the service's own id for its user, is unchanged.
 
 The consent request is refused with `403 CONSENT_GRANT_SCOPE_NOT_ALLOWED` when it asks for a scope the agent holds no active base visa for. The check is skipped for an agent this server did not onboard. A request from a service the server does not know is refused with `403 CONSENT_SERVICE_UNKNOWN`.
 
@@ -246,11 +248,100 @@ The `/v1/audit-log` and `/v1/audit` routes take the admin key as `x-admin-api-ke
 - **Accounts.** Sign-up, sign-in and email verification (`/v1/auth/…`). Nothing works until the account's email is verified.
 - **API keys.** `/v1/account/api-keys`: each key belongs to one agent or one service, and is shown once. Keys are managed from a signed-in console session, never with an API key.
 - **The account's agents, services and custody default** (`/v1/account/…`). Agents are created only with `POST /v1/agents` under the account.
-- **Connections.** `/v1/connections`, `/v1/token` and `/v1/connectors`: HelixID brokers an agent's access to a user's account at another service, such as GitHub. See [Connections](../concepts/connections.md).
+- **Connections.** `/v1/connections`, `/v1/token` and `/v1/connectors`: HelixID brokers an agent's access to a user's account at another service, such as GitHub. See [below](#connections-and-agent-connectors) and [Connections](../concepts/connections.md).
+- **Agent connectors and return URLs** (`/v1/account/agents/:agentDid/…`): which connectors each agent may use, and where the connection pages may send its users back. See [below](#account-routes-agent-connectors-and-return-urls).
 - **Operator routes** (`/v1/operator/…`), for accounts with the operator role.
 - **The Helix agent registry**: search and registration at `/agent/registry` and `POST /mcp`.
 
 Routes that need the self-hosted admin key, such as `POST /v1/status-list` or the revocation webhooks, answer `403` there. `POST /v1/agents/:did/sign` works on the hosted API for an agent whose key Helix holds, with that agent's API key.
+
+### Connections and agent connectors
+
+The agent's routes need no API key: each request is a JWS the agent signs with its DID key. A `POST` carries it in the body as `{ request }`; a `GET` or `DELETE` carries it in the `x-helix-request` header. The SDKs' [`kyaos.connections`](./sdk-js.md#upstream-accounts-kyaosconnections) builds them.
+
+| Method | Path | Auth | Input | Response |
+| --- | --- | --- | --- | --- |
+| `GET` | `/v1/connectors` | Open | None. | The connectors this deployment runs, with display names and scopes in words, and no secrets. |
+| `POST` | `/v1/connections` | Signed by the agent (`helix-connection-request+jwt`) | Claims: `connector`, `scopes`, `appUserId` (or its earlier name `userRef`), optional `label`, `returnUrl`. | One of three outcomes, below. |
+| `GET` | `/v1/connections/:id` | Signed by the agent (`helix-connection-read+jwt`) | None. | The connection. |
+| `GET` | `/v1/connections` | Signed by the agent (`helix-connection-read+jwt`) | Claims: `appUserId`, optional `connector`. | `{ connections }`: the person's live connections held by this agent, newest first. |
+| `DELETE` | `/v1/connections/:id` | Signed by the agent (`helix-connection-revocation+jwt`) | None. | `{ connection, upstreamRevoked }`. |
+| `DELETE` | `/v1/connections` | Signed by the agent (`helix-connection-revocation+jwt`) | Claims: `connector`, `appUserId`, optional `label`. | `{ connection, connections, upstreamRevoked }`: every active connection there, revoked. `404 connection_not_found` when none. |
+| `POST` | `/v1/token` | A signed request as the subject token (`helix-token-exchange+jwt`) | An RFC 8693 token exchange, form-encoded. Claims: `connection`, or `connector` with `appUserId` (and `label`); optional `resource`, `scope`, `grant`. | `{ access_token, token_type, expires_in, scope }`. Without `resource`, Helix uses the connection's connector's own. |
+
+`appUserId` is accepted wherever `userRef` was: connect, list, disconnect and the token exchange. `userRef` stays an alias; both with different values are refused with `400 invalid_request`. A connection carries both, with the same value.
+
+**What `POST /v1/connections` answers:**
+
+| Outcome | Status | Body |
+| --- | --- | --- |
+| A new link | `201` | `{ outcome: 'link_created', connection, authorizationUrl, expiresAt }` |
+| A link for the same request is still waiting | `200` | `{ outcome: 'link_reused', connection, authorizationUrl, expiresAt }`, the same URL as before |
+| An active connection (same agent, connector, person and label) whose live service visa covers everything asked | `200` | `{ outcome: 'already_connected', connection }`, with no link |
+
+"The same request" means the same connector, person, label, scopes (in any order) and return URL. A GitHub write service visa covers read. A link nobody finishes expires after 10 minutes.
+
+**`returnUrl`** must equal one of the agent's allowed return URLs (after normal URL normalization), or the request is refused with `400 return_url_not_allowed`. After **Continue** or **Decline** (on Helix's page or at the upstream), Helix sends the user there with `303` to `<returnUrl>?connection=<id>&status=active` (or `status=denied`). The agent should confirm with `GET /v1/connections/:id`. Without a return URL, Helix's own pages show as before.
+
+**The consent page** (`/v1/connections/:id/consent`, the `authorizationUrl`) shows each asked repository (or scope) as a ticked checkbox, and a write repository as **Read and push** or **Read only**. The form posts `items=<n>`, `keep_<i>` for each item left ticked, and `access_<i>=read` for a write item lowered. Nothing ticked counts as Decline. A form without `items` keeps everything. The service visa and the connection get exactly what was kept.
+
+### Fix links in refusals
+
+When the agent's owner can fix a refusal in the console, it carries a link there: `error.fixUrl` in a JSON error, and `error_uri` from the token endpoint (RFC 6749). The link's base is `HOSTED_CONSOLE_BASE_URL` (see [Environment & Configuration](../self-hosting/configuration.md#hosted-service-settings)); `{did}` is URL-encoded.
+
+| Refusal | Code | Link |
+| --- | --- | --- |
+| Missing scope (connect, token exchange) | `capability_missing` | `{console}/agents/{did}/connectors?connector={connectorId}` |
+| Agent revoked (connect, token exchange) | `agent_inactive` | `{console}/agents/{did}` |
+| Connection revoked (token exchange) | `connection_inactive` (status revoked), `grant_revoked` | `{console}/connections?tab=linked-accounts&agent={did}` |
+| Email not verified (any route) | `EMAIL_NOT_VERIFIED` | `{console}/account/verify-email` |
+| Return URL not allowed (connect) | `return_url_not_allowed` | `{console}/agents/{did}` |
+| Hand-revoking a scope a connector manages | `CONNECTOR_MANAGED` | `{console}/agents/{did}/connectors?connector={connectorId}` |
+
+```json
+{
+  "error": {
+    "code": "capability_missing",
+    "message": "This agent's base visa does not allow repo:write:acme/api: its owner must give it github:repo:write",
+    "requestId": "req_5f0c2a9e1b7d4c3a8e6f",
+    "fixUrl": "https://app.helixid.dev/agents/did%3Aweb%3Aapi.helixid.dev%3Aagents%3A9f2c/connectors?connector=github-app"
+  }
+}
+```
+
+### Account routes: agent connectors and return URLs
+
+All under `/v1/account/agents/:agentDid`, with a signed-in console session, as every account route: an API key is refused with `403 API_KEY_NOT_ALLOWED`. Another account's agent answers `404`.
+
+| Method | Path | Input | Response |
+| --- | --- | --- | --- |
+| `GET` | `/connectors` | None. | `{ agentDid, connectors }`: every connector the operator turned on, plus any this agent still has that was turned off since (`connector.enabled: false`). |
+| `PUT` | `/connectors/:connectorId` | `{ access: 'read' \| 'write' }` for GitHub, or `{ scopes: [...] }` from the connector's list for an OAuth 2.0 connector. | `201` when added, else `200`: `{ change: 'added' \| 'changed' \| 'unchanged', connector, issued, adopted, revoked }` (base visa ids). |
+| `DELETE` | `/connectors/:connectorId` | None. | `{ agentDid, connector, revokedBaseVisas, endedConnections, failedConnections }`. The connector's base visas are revoked and the agent's connections there end at once. |
+| `GET` | `/return-urls` | None. | `{ agentDid, returnUrls }`. |
+| `PUT` | `/return-urls` | `{ returnUrls: [...] }`, the whole list. | `{ agentDid, returnUrls }`. |
+
+Each connector in `GET /connectors` is:
+
+| Field | Meaning |
+| --- | --- |
+| `connector` | `{ id, kind, displayName, enabled, levels, scopes }`. `kind` is `github-app` or `oauth2`; `levels` is `['read', 'write']` for GitHub; `scopes` lists an OAuth 2.0 connector's scopes with labels. |
+| `status` | `added`; `incomplete` (added, but a base visa it needs was revoked some other way); `available_manual` (the agent holds a matching scope typed by hand); or `not_added`. |
+| `missingCapabilities` | For `incomplete`: the base visas to issue again. `PUT` the same choice to repair it. |
+| `access`, `scopes` | The level (GitHub) or ticked scopes (OAuth 2.0), when added. |
+| `baseVisas` | `[{ vcId, capability, status, addedBy }]`, `addedBy` being for example `GitHub connector`. |
+| `manual` | `{ capabilities, access, scopes }`: matching scopes typed by hand, not managed by the connector. |
+| `addedAt`, `updatedAt` | When added and last changed. |
+
+What adding issues: GitHub **read** gives the base visa `github:repo:read`; **write** gives `github:repo:read` and `github:repo:write`; an OAuth 2.0 connector gives `<connectorId>:<scope>` for each ticked scope. Adding over a matching scope typed by hand takes that base visa over instead of issuing a second one (it is listed in `adopted`). Lowering write to read revokes only the write base visa; the connections stay. A scope typed by hand stays as it is when a connector is added at a lower level. Each change is audited as `configuration.changed`.
+
+Return URLs: at most 20. Each is an absolute `https` URL, or `http` on `localhost`, `127.0.0.1` or `[::1]`; no user name or password, no `#fragment`, at most 2048 characters. They are stored normalized and without duplicates. Anything else is refused with `400 VALIDATION_ERROR`.
+
+Existing routes gain:
+
+- `GET /v1/account/agents/:agentDid/visas`: each base visa has `addedBy: { connector, displayName }`, or `null` when it was typed by hand.
+- `GET /v1/account/connections` (the console's **Linked accounts**) and the connection in the `DELETE /v1/account/connections/:id` answer: `connectorDisplayName` (such as `GitHub`) and `appUserId`.
+- `DELETE /v1/agents/:did/attestations/:capability`: refuses a scope a connector manages with `409 CONNECTOR_MANAGED` and a fix link to the connector. Scopes typed by hand are revoked as before.
 
 ## Removed routes
 
@@ -278,7 +369,7 @@ Every error response has the same shape:
 }
 ```
 
-Some errors add a `details` object. A request body that fails schema validation returns `400 VALIDATION_ERROR`. The status of a few codes depends on where they are raised; the table gives the usual one.
+Some errors add a `details` object. On the hosted API, a refusal the agent's owner can fix in the console also carries `fixUrl` (see [Fix links in refusals](#fix-links-in-refusals)). A request body that fails schema validation returns `400 VALIDATION_ERROR`. The status of a few codes depends on where they are raised; the table gives the usual one.
 
 The codes you are most likely to meet:
 
@@ -331,5 +422,22 @@ The codes you are most likely to meet:
 | `CHALLENGE_ALREADY_VERIFIED` | 409 | The challenge was already used. |
 | `CHALLENGE_SIGNATURE_INVALID` | 400 | The signature over the nonce does not verify. |
 | `AUDIT_EVENT_INVALID` | 400 | An audit event does not match the event contract. |
+| `API_KEY_NOT_ALLOWED` | 403 | An API key on a route that needs a signed-in console session (hosted). |
+| `CONNECTOR_NOT_FOUND` | 404 | No connector with that id is turned on (hosted). |
+| `CONNECTOR_NOT_ADDED` | 404 | The connector is not added to this agent (hosted). |
+| `CONNECTOR_MANAGED` | 409 | A scope a connector manages was revoked by hand: change the connector's level or remove it instead (hosted). |
+
+The connection routes and the token endpoint use their own lower-case codes (hosted):
+
+| Code | HTTP | Meaning |
+| --- | --- | --- |
+| `invalid_request` | 400 | A malformed request, or `appUserId` and `userRef` with different values. |
+| `invalid_scope` | 400 | A scope the connector does not have, or not an `owner/repo` name. |
+| `return_url_not_allowed` | 400 | `returnUrl` is not one of the agent's allowed return URLs. |
+| `capability_missing` | 403 | The agent's base visas do not allow a scope asked for. |
+| `agent_inactive` | 403 | The agent was revoked. |
+| `connector_unknown` | 400 | No such connector is turned on. |
+| `connection_not_found` | 404 | No such connection, or nothing active to disconnect. |
+| `connection_inactive`, `grant_revoked` | 403 | The connection is not active, or its service visa was revoked. |
 
 The full list is in [`src/core/errors/codes.ts`](https://github.com/helixid/helix-core/blob/main/src/core/errors/codes.ts). It also defines codes that no route returns any more, such as the `VP_*` codes, and codes used only by the hosted service or the SDKs.

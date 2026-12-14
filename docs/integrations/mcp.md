@@ -403,8 +403,8 @@ app = HelixMcpGate(
 - Every challenge is audited as a denied call with reason `needs_authorization`.
 - `authorizationUrl` may also be any http(s) URL of your own, or a function returning one.
 
-On the agent side, `kyaos.helixTransport(url, { user })` and `kyaos.consent.callWithConsent(call, { forUser, ... })`
-(`helix_transport(url, user=...)` and `call_with_consent(..., for_user=...)` in Python) run this loop: they verify the
+On the agent side, `kyaos.helixTransport(url, { appUserId })` and `kyaos.consent.callWithConsent(call, { appUserId, ... })`
+(`helix_transport(url, app_user_id=...)` and `call_with_consent(..., app_user_id=...)` in Python) run this loop: they verify the
 signed challenge, surface the link, and retry with the service visa once the user has approved.
 
 ## Calling a protected tool (HelixID agent)
