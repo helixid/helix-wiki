@@ -369,10 +369,12 @@ Each agent has its own page (from **Agent page** on its passport, the registry's
 
 - **Connectors**, the main part. Every connector the operator turned on is listed, with **Add to this agent**.
   - GitHub asks for a level: **Read only** or **Read and write**. Another connector asks which of its scopes to tick.
-  - **Change level** (or **Change scopes**) changes it. Lowering read and write to read only revokes the write base visa, and at once the write tokens already handed out. The connections stay: token requests that name a read scope keep working, and write requests are refused with `capability_missing`. If a hand-typed `github:repo:write` base visa remains, the agent can still push: its write tokens are not revoked, and the console says so. Raising back to read and write needs no new approval from the user.
+  - **Change level** (or **Change scopes**) changes it. Lowering read and write to read only revokes the write base visa, and at once the write tokens already handed out. The connections stay: token requests that name a read scope keep working, and write requests are refused with `capability_missing`. If a hand-typed `github:repo:write` base visa remains, the agent can still push: its write tokens are not revoked, and the console says so. The console says what happened, for example "Changed GitHub to Read only. 1 base visa revoked; existing connections stay. 2 write tokens already handed out were revoked." Raising back to read and write needs no new approval from the user.
   - When the agent also holds a hand-typed base visa beside an added connector, the connector shows a note, for example "This agent also has `github:repo:write` as a manual base visa, so it can still push.", with **Remove manual base visa**.
-  - **Remove** revokes the connector's base visas and ends the agent's connections for it at once. Its users must connect again. If a connection could not be ended, the connector stays listed as incomplete; removing it again ends the rest.
-  - One change at a time: while another change to the same connector on the same agent is running, a second one waits, and after 15 seconds is refused with `409 CONNECTOR_CHANGE_IN_PROGRESS`.
+  - **Remove** revokes the connector's base visas and ends the agent's connections for it at once. Its users must connect again. If a connection could not be ended, the console says "GitHub is not fully removed: …", with how many connections could not be ended, and "Remove GitHub again to finish". The connector stays listed as incomplete until you do.
+  - One change at a time: while another change to the same connector on the same agent is running, a second one waits, and after 15 seconds is refused (`409 CONNECTOR_CHANGE_IN_PROGRESS`). The console says "Another change to this connector is in progress; try again in a moment."
+  - When Helix cannot issue a base visa the connector needs (`409 BASE_VISA_NOT_ISSUED`), nothing is changed, and the console says "Helix could not issue the base visa this connector needs, so nothing was changed. Try again in a moment.", followed by Helix's reason.
+  - For an agent that is not active yet, an added connector shows "Added: Read and write — base visas are issued when the agent becomes active", with no base visas listed. **Change level** and **Remove** still work.
   - When the agent already holds a matching scope typed by hand, the connector shows as **Available (manual scope)**. **Add** turns it into a connector-managed one, without issuing a second base visa.
   - A connector the operator has turned off since can only be removed. A revoked agent gets no **Add** or **Change**.
 - **What it holds**: the agent's base visas and service visas. A base visa a connector added is marked "added by the GitHub connector" (also on the passport). It has no **Remove** button; **Change in Connectors** jumps to that connector and highlights it.
@@ -385,9 +387,12 @@ Revoking a connector-managed scope by hand is refused with `409 CONNECTOR_MANAGE
 
 ### Agent onboarding
 
-When you onboard an agent, **Advanced settings** has **Add connectors to this agent**, with the same choices. They are added right away when the agent is active at once. For an agent still waiting for `helix init` or its own hosting, the console says to add them on its page once it is active. The scope box stays free text, and may stay empty once a connector is chosen.
+When you onboard an agent, **Advanced settings** has **Add connectors to this agent**, with the same choices. The connectors you choose are added to every new agent, at once. The scope box stays free text, and may stay empty once a connector is chosen.
 
-Helix itself takes connectors for an agent that holds its own key before it is active: they are recorded as added (`pendingActivation`) and nothing is issued yet. When the agent becomes active, through `helix init` or once its own-hosted documents resolve, Helix issues their base visas, marked as added by the connector. If that fails, activation still goes ahead, and the connector shows as incomplete until **Repair**. An own-hosted agent's card is made at enrollment, so these base visas show on the card it published only after the owner publishes it again.
+- An agent that is active at once gets its base visas straight away: "Added GitHub: Read and write."
+- An agent that holds its own key and is still waiting for `helix init` or its own hosting gets them when it becomes active: "Added GitHub: Read and write. Its base visas are issued when the agent becomes active."
+
+Until then the connector is recorded as added (`pendingActivation`) and nothing is issued. When the agent becomes active, through `helix init` or once its own-hosted documents resolve, Helix issues their base visas, marked as added by the connector. If that fails, activation still goes ahead, and the connector shows as incomplete until **Repair**. An own-hosted agent's card is made at enrollment, so these base visas show on the card it published only after the owner publishes it again.
 
 ### Fix links
 
