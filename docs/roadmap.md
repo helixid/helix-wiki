@@ -82,7 +82,7 @@ Issued VCs reference a HelixID-specific context that is not yet hosted. Verifica
 ## Phase 3 — Enterprise & Advanced
 
 - [x] **HelixID Cloud** — the hosted service: API at `https://api.helixid.dev`, console at `https://app.helixid.dev`. Accounts with email verification, Helix-held or own keys, services, consent, API keys tied to one agent or service, the audit log, and an operator role. There is no billing.
-- [x] **Connections** on the hosted service — Helix links an agent to a user's GitHub account through Helix's GitHub App, with per-repository scopes, and narrows a fresh installation token on every exchange. JavaScript SDK only (`kyaos.connections`); `helixid-sdk-py` has no connections client. See [Connections](./concepts/connections.md).
+- [x] **Connections** on the hosted service — Helix links an agent to a user's GitHub account through Helix's GitHub App, with per-repository scopes, and narrows a fresh installation token on every exchange. Owners add connectors such as GitHub to each agent in the console; the JavaScript and Python SDKs (`kyaos.connections`) and the `helix connect` command use them. See [Connections](./concepts/connections.md).
 - [ ] <span className="helix-badge helix-badge--planned">Planned</span> Hosted trust registry, on top of HelixID Cloud
 - [ ] <span className="helix-badge helix-badge--planned">Planned</span> ZKP selective disclosure (ZK-SD-VCs) — prove a credential attribute without revealing every field. The architecture is designed to accommodate this; the implementation is a later phase.
 - [ ] <span className="helix-badge helix-badge--planned">Planned</span> ABAC policy engine

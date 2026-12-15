@@ -54,7 +54,7 @@ Wallet, status list and credential paths are read and written on the machine tha
 
 ## Tools
 
-The server has exactly six tools, all operator tools. It has no connection tools: `list_connections` and `disconnect_connection` are chat tools an agent builds with `kyaos.connections.tools()` in [`@helixid/sdk-js`](./sdk-js.md#chat-tools-list_connections-disconnect_connection).
+The server has exactly six tools, all operator tools. It has no connection tools: `list_connections`, `disconnect_connection` and `request_connection` are chat tools an agent builds with `kyaos.connections.tools()` in [`@helixid/sdk-js`](./sdk-js.md#chat-tools-list_connections-disconnect_connection-request_connection) or the Python SDK.
 
 | Tool | CLI equivalent | What it does |
 | --- | --- | --- |

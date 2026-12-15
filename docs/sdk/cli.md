@@ -3,20 +3,20 @@ id: cli
 title: "@helixid/cli"
 sidebar_label: "@helixid/cli"
 sidebar_position: 5
-description: The helix CLI — onboarding an agent that holds its own key, and operator workflows for DIDs, status lists and revocation.
+description: The helix CLI — onboarding an agent that holds its own key, checking a GitHub connection, and operator workflows for DIDs, status lists and revocation.
 ---
 
 # `@helixid/cli`
 
-Command-line interface for HelixID. It onboards an agent that holds its own key (`helix init`), and runs **operator** workflows: creating an issuer identity, publishing its status list, and issuing and revoking credentials from files.
+Command-line interface for HelixID. It onboards an agent that holds its own key (`helix init`), checks an agent's [connections](#connections) with no code (`helix connect`), and runs **operator** workflows: creating an issuer identity, publishing its status list, and issuing and revoking credentials from files.
 
 ```bash
 npm install -g @helixid/cli
 ```
 
-Binary: `helix`. This page describes `@helixid/cli` 0.5.1. (`helix --version` still prints `0.1.0`: the number is hard-coded.)
+Binary: `helix`. This page describes `@helixid/cli` 0.7.0. (`helix --version` still prints `0.1.0`: the number is hard-coded.)
 
-The Python SDK installs a `helix` command too, with `init` and `custody take` only: see [Python SDK](./sdk-py.md#the-helix-command).
+The Python SDK installs a `helix` command too, with `init`, `custody take`, `connect` and `connections` only: see [Python SDK](./sdk-py.md#the-helix-command).
 
 ## Commands
 
@@ -30,6 +30,9 @@ The Python SDK installs a `helix` command too, with `init` and `custody take` on
 | `helix vc issue` | Sign a `HelixAgentCredential` for an agent DID with the issuer wallet, and assign it an index in the status list file. | `--agent-did <did>`, `--scopes <csv>`, `--expires <duration>`, `--status-list <path>`, `--base-url <url>`, `--wallet <path>` | `--output <path>` (stdout if omitted), `--max-delegation-depth <depth>` (default `1`) |
 | `helix revoke` | Revoke a credential by flipping its bit in the status list file. | `--vc-id <vcId>`, `--status-list <path>`, `--wallet <path>` | None |
 | `helix agent onboard` | The legacy enrollment route (`POST /v1/onboard`): redeem an enrollment token minted with `POST /v1/enrollment-tokens` (self-hosted only; the hosted API does not serve this route). HelixID generates and keeps the agent's key; no file is written and no API key is needed. Prints the agent's DID and credential id. New agents are created in the console, or with `helix init`. | `--token <token>` | `--api-url <url>`, `--domains <csv>` (domains this agent will call) |
+| `helix connect <connector>` | Check a connection end to end, as the agent: print the consent link (or "already connected"), wait for the user, then make one read-only GitHub call with a token. Never prints the token. `<connector>` is `github`. See [Connections](#connections). | `--repo <owner/repo>`, `--app-user-id <id>` | `--access <read\|write>` (default `read`), `--label <label>`, `--return-url <url>`, `--timeout <seconds>` (a whole number above 0, default `600`), `--api-url <url>` |
+| `helix connections list` | The person's connections held by this agent (active, or still being linked). | `--app-user-id <id>` | `--connector <name>` (for example `github`), `--api-url <url>` |
+| `helix connections disconnect` | Disconnect: Helix revokes the person's service visas and the upstream tokens. | `--app-user-id <id>` with `--connector <name>`, or `--connection <id>` | `--label <label>`, `--api-url <url>` |
 | `helix wallet inspect` | Print a wallet's DID, public key and stored credentials. Never prints the private key. | `--wallet <path>` | None |
 
 `--method` accepts `web` or `hedera`. `--expires` takes a number with an `s`, `m`, `h` or `d` suffix, for example `90d` or `24h`.
@@ -44,10 +47,52 @@ The Python SDK installs a `helix` command too, with `init` and `custody take` on
 | --- | --- | --- |
 | `HELIX_WALLET_PASSPHRASE` | Every command that reads or writes a wallet: `did create`, `issuer init`, `status-list create`, `vc issue`, `revoke`, `wallet inspect` | Wallet encryption passphrase. There is no command-line flag for it, so it never lands in shell history. |
 | `HEDERA_OPERATOR_ID`, `HEDERA_OPERATOR_KEY` | `helix did create --method hedera` | The Hedera account that pays for anchoring the DID. This method also needs [`@helixid/did-hedera`](./did-hedera.md) installed. |
+| `HELIX_AGENT_DID` | `helix connect`, `helix connections` | The agent's DID. |
+| `HELIX_API_KEY` | `helix connect`, `helix connections` | The agent's API key, when Helix holds its key. |
+| `HELIX_SIGNING_KEY` | `helix connect`, `helix connections` | In place of `HELIX_API_KEY`: the agent's own private key, when it holds it. |
+| `HELIX_API_URL` | `helix connect`, `helix connections` | Default for `--api-url`: `HELIX_API_URL`, else `https://api.helixid.dev`. |
 | `HELIX_API_URL`, then `API_BASE_URL` | `helix init`, `helix custody take`, `helix agent onboard` | Default for `--api-url`: `HELIX_API_URL`, else `API_BASE_URL`, else `http://localhost:3000`. Not `https://api.helixid.dev`: against the hosted service, pass `--api-url https://api.helixid.dev` or set `HELIX_API_URL`. |
 | `HELIX_API_KEY` | `helix custody take` | Default for `--api-key`: this agent's API key (hosted). Only an agent's own key may change its custody; a service or owner key is refused. |
 | `HELIX_ADMIN_API_KEY` | `helix custody take` | Default for `--admin-key`: a self-hosted server's admin key. |
 | `HELIX_OUTBOUND_DEVELOPMENT` | `helix init` (own hosting) | `1` lets the resolution check reach a loopback host, for a local test. Never in production. |
+
+## Connections
+
+`helix connect` checks an agent's connection to a person's GitHub end to end, with no code. It runs as the agent: it reads `HELIX_AGENT_DID` with `HELIX_API_KEY`, or with `HELIX_SIGNING_KEY` for an agent that holds its own key. See [Connections](../concepts/connections.md) for what a connection is.
+
+```bash
+export HELIX_AGENT_DID=did:web:...   # the agent, from the console
+export HELIX_API_KEY=...             # the agent's API key, from the console
+helix connect github --repo acme/api --access read --app-user-id u_42
+```
+
+1. It asks Helix to connect the person's GitHub for that repository.
+2. It prints the consent link, or "already connected" when an active connection already covers it. A second run asks the person for nothing.
+3. It waits while the person approves on Helix and signs in at GitHub.
+4. It gets a read-only token and makes one harmless GitHub call with it: it reads the repository's metadata. With `--access write` the connection is for read and write, but the check still asks for a read-only token.
+5. It prints success, or Helix's exact refusal with the console link that fixes it, as `Fix it here: <link>`. For example, an agent whose base visas lack `github:repo:write` gets a link to its Connectors section.
+
+**The token is never printed.**
+
+- `--app-user-id` is your app's own id for the person. Helix doesn't create an account for them, it only remembers which GitHub account they linked.
+- `--access write` asks for read and write. Read and write also covers read.
+- `--return-url` must be one of the agent's allowed return URLs.
+- `--timeout` is how long to wait for the person: a whole number of seconds above 0, default 600. Anything else is refused.
+- The person must open the link, approve and finish at GitHub in the same browser.
+- A link nobody finishes expires after 10 minutes, and any GitHub token it picked up is revoked and deleted.
+
+```bash
+# The person's connections held by this agent (active, or still being linked)
+helix connections list --app-user-id u_42 [--connector github]
+
+# Disconnect: Helix revokes the person's service visas and the GitHub tokens
+helix connections disconnect --app-user-id u_42 --connector github [--label work]
+helix connections disconnect --connection conn_123
+```
+
+`helix connections list` prints one line per connection: its id, the connector's name, the label, the GitHub account, the status and the scopes.
+
+The Python SDK's `helix` command has the same three commands, with the same options and output: see [Python SDK](./sdk-py.md#the-helix-command).
 
 ## Onboarding an agent that holds its own key
 

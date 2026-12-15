@@ -141,7 +141,7 @@ The scope field suggests a few common scopes, but scopes are free-text and you c
 Nothing updates in real time. Each screen has a **Refresh** button. There is no services screen: enroll services with `POST /v1/services`.
 
 :::info[The hosted console is different]
-The console of the hosted service, at [app.helixid.dev](https://app.helixid.dev), has accounts, API keys, services, connections, the agent registry and an operator role, and creates agents with a Helix-held key by default. See [What the hosted service adds](./self-hosted-vs-cloud.md#what-the-hosted-service-adds).
+The console of the hosted service, at [app.helixid.dev](https://app.helixid.dev), has accounts, API keys, services, connections, the agent registry and an operator role, and creates agents with a Helix-held key by default. Each agent has its own page, where its owner adds connectors such as GitHub and lists its allowed return URLs. See [What the hosted service adds](./self-hosted-vs-cloud.md#what-the-hosted-service-adds) and [Connections: In the console](../concepts/connections.md#in-the-console).
 :::
 
 :::note[The repository README is behind the code]

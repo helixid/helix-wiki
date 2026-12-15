@@ -235,7 +235,7 @@ Every audit event enters through the server's audit recorder, which keeps a sign
 | `HEDERA_MOCK` | `true` swaps in an in-memory Hedera client. Tests only. |
 | `HEDERA_E2E_TESTNET` | Default `false`. Allows the end-to-end tests to write to Hedera testnet. **Never `true` in standard CI pipelines.** |
 
-The config schema also defines variables for the hosted service (`HOSTED_*` other than `HOSTED_KEY_ENCRYPTION_KEY`, `GOOGLE_*`, `TURNSTILE_SECRET_KEY`). The self-hosted server does not read them.
+The config schema also defines variables for the hosted service (`HOSTED_*` other than `HOSTED_KEY_ENCRYPTION_KEY`, `GOOGLE_*`, `TURNSTILE_SECRET_KEY`). The self-hosted server does not read them. The settings of the hosted service's server, such as the console link and the connection expiry sweep, are in [Enterprise server settings](./enterprise-server-settings.md).
 
 ## Demo environments
 
