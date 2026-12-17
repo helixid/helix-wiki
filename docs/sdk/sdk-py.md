@@ -104,7 +104,7 @@ An agent that holds its own key is enrolled with `helix init`. The package insta
 | --- | --- |
 | `helix init` | `--token` and `--out` (required), `--api-url`, `--did`, `--kid` (default `key-1`), `--no-activate`, `--env-var`, `--json` |
 | `helix custody take` (alias `helix take`) | `--did`, `--out` (required), `--api-url`, `--api-key` (default `$HELIX_API_KEY`), `--admin-key` (default `$HELIX_ADMIN_API_KEY`), `--subject agent\|service\|owner` (default `agent`), `--overlap`, `--json` |
-| `helix connect github` | `--repo` and `--app-user-id` (required), `--access read\|write` (default `read`), `--label`, `--return-url`, `--timeout` (a whole number of seconds above 0, default 600), `--api-url` |
+| `helix connect github` | `--repo` and `--app-user-id` (required), `--access read\|write` (default `read`), `--with` (`pulls`, `issues`, `issues:read`, `checks`, `workflows`), `--label`, `--return-url`, `--timeout` (a whole number of seconds above 0, default 600), `--api-url` |
 | `helix connections list` | `--app-user-id` (required), `--connector`, `--api-url` |
 | `helix connections disconnect` | `--app-user-id` with `--connector`, or `--connection`; `--label`, `--api-url` |
 
@@ -225,7 +225,7 @@ subprocess.run(["git", "clone", "https://github.com/acme/api.git"], env={**os.en
 
 | Method | What it does |
 | --- | --- |
-| `connect(connector, scopes, app_user_id=None, *, label=None, return_url=None)` | `POST /v1/connections`. Returns a dict with `outcome`: `link_created`, `link_reused` (both with `authorizationUrl` and `expiresAt`) or `already_connected` (no link). `ConnectOutcomes` names the three. `return_url` must be one of the agent's allowed return URLs. |
+| `connect(connector, scopes, app_user_id=None, *, label=None, return_url=None)` | `POST /v1/connections`. Returns a dict with `outcome`: `link_created`, `link_reused` (both with `authorizationUrl` and `expiresAt`) or `already_connected` (no link). When the link [replaces](../concepts/connections.md#asking-for-more-than-the-connection-covers) a connection that does not cover everything asked, it also has `missing_scopes` and `replaces` (Helix sends `missingScopes`, which stays too). `ConnectOutcomes` names the three. `return_url` must be one of the agent's allowed return URLs. |
 | `status(connection_id)` | `GET /v1/connections/:id`. |
 | `list(app_user_id, *, connector=None)` | `GET /v1/connections`. The person's live connections held by this agent, newest first. |
 | `wait_until_active(connection, *, timeout_seconds=600.0, interval_seconds=2.0)` | Polls until active. Pass `connect`'s result to return at once for `already_connected`, or a connection id. Raises `connection_not_active` or `connection_timeout`. |
@@ -233,22 +233,32 @@ subprocess.run(["git", "clone", "https://github.com/acme/api.git"], env={**os.en
 | `revoke(connection_id)` | `DELETE /v1/connections/:id`. |
 | `disconnect(*, connection=None, connector=None, app_user_id=None, label=None)` | One connection by id, or every active one at a connector for that person. |
 
-`kyaos.connections.repo_scope(access, repository)` builds a GitHub scope. `CONNECTOR_RESOURCES` has `github-app` only: GitHub means Helix's GitHub App.
+`kyaos.connections.github_scope(kind, level, repository)` builds a GitHub scope, `<kind>:<level>:<owner>/<repo>`: `repo` (read or write), `pulls` (read or write), `issues` (read or write), `checks` (read) or `workflows` (write). Any other kind or level raises `ConnectionFlowError` with `helix_code` `invalid_scope` before anything is sent. The types are `GitHubScopeKind` and `GitHubScopeLevel`; `GITHUB_SCOPE_LEVELS` maps each kind to its levels. `repo_scope(access, repository)` still builds the code scope. What each lets the token do is in [Connections](../concepts/connections.md#what-an-agent-can-ask-for). `CONNECTOR_RESOURCES` has `github-app` only: GitHub means Helix's GitHub App.
+
+```python
+from helix_sdk.connections import github_scope, repo_scope
+
+scopes = [repo_scope("write", "acme/api"), github_scope("pulls", "write", "acme/api")]   # push, then gh pr create
+```
+
+One token carries the same permissions in every repository it names: ask for different permissions in different repositories in separate token requests.
 
 `kyaos.connections.git_env(token)` takes the `UpstreamToken` or its `access_token`, and returns the environment for one `git` or `gh` command: `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_0` / `GIT_CONFIG_VALUE_0` for a per-command `http.https://github.com/.extraheader`, `GIT_TERMINAL_PROMPT=0`, and `GH_TOKEN`. The token never goes in a URL. Merged over an environment that already sets those `GIT_CONFIG_*` variables, it replaces them. Get one token per action. See [Use the token with `git` and `gh`](../concepts/connections.md#use-the-token-with-git-and-gh).
 
 `kyaos.connections.tools(connections, app_user_id)` returns three chat tools, in this order: `list_connections`, `disconnect_connection` and `request_connection`, as `ConnectionTool` objects (`name`, `description`, `input_schema`, `execute(arguments)`, and `to_dict()`, an Anthropic tool definition). They behave as in [JavaScript](./sdk-js.md#chat-tools-list_connections-disconnect_connection-request_connection); a refusal comes back to the model as `{"ok": False, "error", "message", "fixUrl"?}`.
 
-`request_connection` takes `{"repository": "owner/repo", "access": "read" | "write"}` and calls `connect` for `github-app`. It answers with the link for the user, or "already connected", and never with a token:
+`request_connection` takes `{"repository": "owner/repo", "access": "read" | "write", "extras"?: [...]}` and calls `connect` for `github-app`. `extras` adds scopes in the same repository: `pulls` (`pulls:write`), `issues:read`, `issues:write`, `checks` (`checks:read`) and `workflows` (`workflows:write`, only with `access` `write`). An unknown extra, both issues levels, or `workflows` with `access` `read` is refused before anything is sent (`{"ok": False, "error": "invalid_request", ...}`). It answers with the link for the user, or "already connected", and never with a token:
 
 ```python
 {"ok": True, "status": "link", "authorizationUrl": ..., "expiresAt": ..., "connectionId": ...}  # link_created or link_reused
 {"ok": True, "status": "already_connected", "connectionId": ...}
 ```
 
-Its description tells the model to show the link to the user and wait for them, and that `already_connected` means carry on.
+When the link replaces a connection that does not cover everything asked, the answer also has `missingScopes` and a `message`, for example: "The current connection does not cover: open and update pull requests in acme/api. Show the user this link to approve; the old connection is replaced when they do."
 
-Refusals raise `ConnectionFlowError` (`helix_sdk.errors`, also `kyaos.ConnectionFlowError`) with `reason` (`ConnectionReasons`: `connection_refused`, `connection_not_active`, `connection_timeout`, `connection_unreachable`, `connection_resource_required`, `scope_required`), `helix_code`, and `fix_url` when Helix sent a link to the console page that fixes it.
+Its description tells the model when to ask for each extra, to show the link to the user and wait for them, and that `already_connected` means carry on.
+
+Refusals raise `ConnectionFlowError` (`helix_sdk.errors`, also `kyaos.ConnectionFlowError`) with `reason` (`ConnectionReasons`: `connection_refused`, `connection_not_active`, `connection_timeout`, `connection_unreachable`, `connection_resource_required`, `scope_required`), `helix_code`, and `fix_url` when Helix sent a link to the page that fixes it: the console, or for `upstream_permission_missing` (HTTP 403) the GitHub App's installation settings on GitHub, where the account owner accepts the new permission.
 
 ## Document size limit
 

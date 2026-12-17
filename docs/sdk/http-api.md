@@ -261,13 +261,13 @@ The agent's routes need no API key: each request is a JWS the agent signs with i
 
 | Method | Path | Auth | Input | Response |
 | --- | --- | --- | --- | --- |
-| `GET` | `/v1/connectors` | Open | None. | The connectors this deployment runs, with display names and scopes in words, and no secrets. |
+| `GET` | `/v1/connectors` | Open | None. | The connectors this deployment runs, with display names and scopes in words, and no secrets. For GitHub it also lists `extras`, the options an owner adds besides the code level (below); `null` for an OAuth 2.0 connector. |
 | `POST` | `/v1/connections` | Signed by the agent (`helix-connection-request+jwt`) | Claims: `connector`, `scopes`, `appUserId` (or its earlier name `userRef`), optional `label`, `returnUrl`. | One of three outcomes, below. |
 | `GET` | `/v1/connections/:id` | Signed by the agent (`helix-connection-read+jwt`) | None. | The connection. |
 | `GET` | `/v1/connections` | Signed by the agent (`helix-connection-read+jwt`) | Claims: `appUserId`, optional `connector`. | `{ connections }`: the person's live connections held by this agent, newest first. |
 | `DELETE` | `/v1/connections/:id` | Signed by the agent (`helix-connection-revocation+jwt`) | None. | `{ connection, upstreamRevoked }`. |
 | `DELETE` | `/v1/connections` | Signed by the agent (`helix-connection-revocation+jwt`) | Claims: `connector`, `appUserId`, optional `label`. | `{ connection, connections, upstreamRevoked }`: every active connection there, revoked. `404 connection_not_found` when none. |
-| `POST` | `/v1/token` | A signed request as the subject token (`helix-token-exchange+jwt`) | An RFC 8693 token exchange, form-encoded. Claims: `connection`, or `connector` with `appUserId` (and `label`); `scope` (required); optional `resource`, `grant`. | `{ access_token, token_type, expires_in, scope }`. Without `resource`, Helix uses the connection's connector's own. Without `scope` (or with a blank one): `400 invalid_scope`, "Name the scope, e.g. repo:read:owner/repo", before any call to GitHub. Helix never picks a scope. |
+| `POST` | `/v1/token` | A signed request as the subject token (`helix-token-exchange+jwt`) | An RFC 8693 token exchange, form-encoded. Claims: `connection`, or `connector` with `appUserId` (and `label`); `scope` (required); optional `resource`, `grant`. | `{ access_token, token_type, expires_in, scope }`. Without `resource`, Helix uses the connection's connector's own. Without `scope` (or with a blank one): `400 invalid_scope`, "Name the scope, e.g. repo:read:owner/repo", before any call to GitHub. Helix never picks a scope. For GitHub, every repository named must ask for the same kind:level pairs, or `400 invalid_scope`, "Ask for one set of permissions per token: …". |
 
 `appUserId` is accepted wherever `userRef` was: connect, list, disconnect and the token exchange. `userRef` stays an alias; both with different values are refused with `400 invalid_request`, and both with the same value are accepted (the SDKs send both, so older servers read the person too). A connection carries both, with the same value.
 
@@ -275,15 +275,17 @@ The agent's routes need no API key: each request is a JWS the agent signs with i
 
 | Outcome | Status | Body |
 | --- | --- | --- |
-| A new link | `201` | `{ outcome: 'link_created', connection, authorizationUrl, expiresAt }` |
-| A link for the same request is still waiting, with at least 2 minutes left (or half its lifetime, if shorter) | `200` | `{ outcome: 'link_reused', connection, authorizationUrl, expiresAt }`, the same URL as before |
+| A new link | `201` | `{ outcome: 'link_created', connection, authorizationUrl, expiresAt }`, plus `missingScopes` and `replaces` when it replaces a connection |
+| A link for the same request is still waiting, with at least 2 minutes left (or half its lifetime, if shorter) | `200` | `{ outcome: 'link_reused', connection, authorizationUrl, expiresAt }`, the same URL as before, plus `missingScopes` and `replaces` when it replaces a connection |
 | An active connection (same agent, connector, person and label) whose live service visa covers everything asked | `200` | `{ outcome: 'already_connected', connection }`, with no link |
 
-"The same request" means the same connector, person, label, scopes (in any order) and return URL. A GitHub write service visa covers read. A link nobody finishes expires after 10 minutes.
+"The same request" means the same connector, person, label, scopes (in any order), return URL and connection replaced. A GitHub write service visa covers read of the same kind in the same repository. A link nobody finishes expires after 10 minutes.
+
+**A link that replaces a connection.** When no active connection covers everything asked, but the person has a live one for the same agent, connector and label, the link answer carries `missingScopes` (the asked scopes it does not cover) and `replaces` (its id). The link asks for that connection's scopes, while the agent's base visa still allows them, together with the asked ones; for GitHub, one per kind and repository, write kept over read. Approved, the new connection becomes active and the replaced one is revoked at once (service visa, live tokens, status `revoked`), audited as "replaced by `<new id>`". Declined or expired, the replaced one stays as it was. A GitHub connection for another GitHub account is not replaced: that gives a plain link. See [Connections](../concepts/connections.md#asking-for-more-than-the-connection-covers).
 
 **`returnUrl`** must equal one of the agent's allowed return URLs (after normal URL normalization), or the request is refused with `400 return_url_not_allowed`. After **Continue** or **Decline** (on Helix's page or at the upstream), Helix sends the user there with `303` to `<returnUrl>?connection=<id>&status=active` (or `status=denied`). The agent should confirm with `GET /v1/connections/:id`. Without a return URL, Helix's own pages show as before. The return URL is checked against the agent's list again when the user is sent there; one removed since gets Helix's own page.
 
-**The consent page** (`/v1/connections/:id/consent`, the `authorizationUrl`) shows each asked repository (or scope) as a ticked checkbox, and a write repository as **Read and push** or **Read only**. The form posts `items=<n>`, `keep_<i>` for each item left ticked, and `access_<i>=read` for a write item lowered. Nothing ticked counts as Decline. A form without `items` keeps everything. The service visa and the connection get exactly what was kept.
+**The consent page** (`/v1/connections/:id/consent`, the `authorizationUrl`) shows each asked repository (or scope) as a ticked checkbox, code write on a repository as **Read and push** or **Read only**, and each other GitHub permission as one line in words. The form posts `items=<n>`, `keep_<i>` for each item left ticked, and `access_<i>=read` for a code write item lowered; lowering it also drops `workflows:write` for that repository. Nothing ticked counts as Decline. A form without `items` keeps everything. The service visa and the connection get exactly what was kept. A link that replaces a connection says "`<Agent>` already has access through an earlier approval. It now also asks for: …" above the list, and marks each item **already shared** or **new**.
 
 **Tied to one browser.** `GET /v1/connections/:id/consent` sets a cookie, `helix_cb_<connection id>` (HttpOnly, SameSite=Lax, Secure on https, path `/v1/connections`). The consent forms (Continue and Decline) and the GitHub App install form carry its value again as a hidden field `b`. `POST /v1/connections/:id/consent` and `POST /v1/connections/:id/install` need the cookie and the matching field, and the GitHub callback (`GET /v1/connections/callback`) needs the cookie, checked before the code is exchanged. Opening the link in another browser moves it there. The cookie is cleared once connected or declined.
 
@@ -307,6 +309,9 @@ When the agent's owner can fix a refusal in the console, it carries a link there
 | Email not verified (any route) | `EMAIL_NOT_VERIFIED` | `{console}/account/verify-email` |
 | Return URL not allowed (connect) | `return_url_not_allowed` | `{console}/agents/{did}` |
 | Hand-revoking a scope a connector manages | `CONNECTOR_MANAGED` | `{console}/agents/{did}/connectors?connector={connectorId}` |
+| Helix's GitHub App was not given a permission the token needs (token exchange, `403`) | `upstream_permission_missing` | The installation's settings on GitHub: `https://github.com/settings/installations/{id}` for a user, `https://github.com/organizations/{login}/settings/installations/{id}` for an organization |
+
+`upstream_permission_missing` is the one link that is not to the console: GitHub refused the token because the account owner has not yet accepted a permission the App gained. Its message names the account and the permission, for example "The HelixID GitHub App on acme has not been given Pull requests (write) yet: the account owner accepts the new permission on GitHub". A repository the installation does not cover is `upstream_repository_unavailable`.
 
 ```json
 {
@@ -326,7 +331,7 @@ All under `/v1/account/agents/:agentDid`, with a signed-in console session, as e
 | Method | Path | Input | Response |
 | --- | --- | --- | --- |
 | `GET` | `/connectors` | None. | `{ agentDid, connectors }`: every connector the operator turned on, plus any this agent still has that was turned off since (`connector.enabled: false`). |
-| `PUT` | `/connectors/:connectorId` | `{ access: 'read' \| 'write' }` for GitHub, or `{ scopes: [...] }` from the connector's list for an OAuth 2.0 connector. | `201` when added, else `200`: `{ change: 'added' \| 'changed' \| 'unchanged', connector, issued, adopted, revoked, writeTokensRevoked }`. `issued`, `adopted` and `revoked` are base visa ids; `writeTokensRevoked` is how many live write tokens lowering to read revoked. `400 VALIDATION_ERROR`, `404 CONNECTOR_NOT_FOUND` (not turned on), `409 AGENT_REVOKED`. |
+| `PUT` | `/connectors/:connectorId` | `{ access: 'read' \| 'write', extras?: [...] }` for GitHub, or `{ scopes: [...] }` from the connector's list for an OAuth 2.0 connector. | `201` when added, else `200`: `{ change: 'added' \| 'changed' \| 'unchanged', connector, issued, adopted, revoked, tokensRevoked, writeTokensRevoked }`. `issued`, `adopted` and `revoked` are base visa ids; `tokensRevoked` is how many live tokens were revoked because they carry a permission the change took away (`writeTokensRevoked` is its earlier name, the same number). `400 VALIDATION_ERROR`, `404 CONNECTOR_NOT_FOUND` (not turned on), `409 AGENT_REVOKED`. |
 | `DELETE` | `/connectors/:connectorId` | None. | `{ agentDid, connector, revokedBaseVisas, endedConnections, failedConnections }`. The connector's base visas are revoked and the agent's connections there end at once. If one could not be ended, it is in `failedConnections` and the connector stays listed (`incomplete`, no base visas); removing it again ends the rest. `404 CONNECTOR_NOT_ADDED`. |
 | `GET` | `/return-urls` | None. | `{ agentDid, returnUrls }`. |
 | `PUT` | `/return-urls` | `{ returnUrls: [...] }`, the whole list. | `{ agentDid, returnUrls }`. |
@@ -335,16 +340,29 @@ Each connector in `GET /connectors` is:
 
 | Field | Meaning |
 | --- | --- |
-| `connector` | `{ id, kind, displayName, enabled, levels, scopes }`. `kind` is `github-app` or `oauth2`; `levels` is `['read', 'write']` for GitHub; `scopes` lists an OAuth 2.0 connector's scopes with labels. |
+| `connector` | `{ id, kind, displayName, enabled, levels, extras, scopes }`. `kind` is `github-app` or `oauth2`; `levels` is `['read', 'write']` for GitHub; `extras` is GitHub's other options (below), `null` for OAuth 2.0; `scopes` lists an OAuth 2.0 connector's scopes with labels. |
 | `status` | `added`; `incomplete` (added, but a base visa it needs was revoked some other way); `available_manual` (the agent holds a matching scope typed by hand); or `not_added`. |
 | `missingCapabilities` | For `incomplete`: the base visas to issue again. `PUT` the same choice to repair it. |
-| `access`, `scopes` | The level (GitHub) or ticked scopes (OAuth 2.0), when added. |
+| `access`, `extras`, `scopes` | The level and ticked extras (GitHub) or ticked scopes (OAuth 2.0), when added. `extras` is `[]` otherwise. |
 | `baseVisas` | `[{ vcId, capability, status, addedBy }]`, `addedBy` being for example `GitHub connector`. |
-| `manual` | `{ capabilities, access, scopes }`: matching scopes typed by hand, not managed by the connector. |
+| `manual` | `{ capabilities, access, scopes, extras }`: matching scopes typed by hand, not managed by the connector. |
 | `pendingActivation` | `true` for a connector added to an agent that is not active yet: `status` is `added`, and `baseVisas` and `missingCapabilities` are empty until the agent becomes active. |
 | `addedAt`, `updatedAt` | When added and last changed. |
 
-What adding issues: GitHub **read** gives the base visa `github:repo:read`; **write** gives `github:repo:read` and `github:repo:write`; an OAuth 2.0 connector gives `<connectorId>:<scope>` for each ticked scope. Adding over a matching scope typed by hand takes that base visa over instead of issuing a second one (it is listed in `adopted`). Lowering write to read revokes the write base visa and the agent's live write tokens at that connector; the connections stay, and read tokens keep working. If a hand-typed `github:repo:write` base visa remains, the write tokens are left alone. Raising back to write needs no new approval from the user. A scope typed by hand stays as it is when a connector is added at a lower level. Each change is audited as `configuration.changed`.
+**GitHub extras.** The values of `extras` are `pulls:write`, `issues:read`, `issues:write`, `checks:read` and `workflows:write`. Left out or `[]` means none. At most one `issues:*`; `workflows:write` only with `access: 'write'` (else `400`, "Workflow files need Write", so lowering to read with Workflow files ticked is refused: send `extras` without it); any other value is `400`. `connector.extras` lists them as the console shows them:
+
+```json
+[
+  { "id": "pulls:write", "label": "Pull requests", "hint": "Open and update pull requests." },
+  { "id": "issues", "label": "Issues", "levels": ["read", "write"], "hint": "Read issues, or open, edit and comment on them." },
+  { "id": "checks:read", "label": "CI results", "hint": "See checks and commit statuses." },
+  { "id": "workflows:write", "label": "Workflow files", "hint": "Change .github/workflows files. Needs Write.", "requiresWrite": true }
+]
+```
+
+`issues` with `levels` is sent as `issues:read` or `issues:write`.
+
+What adding issues: GitHub **read** gives the base visa `github:repo:read`; **write** gives `github:repo:read` and `github:repo:write`. Each extra gives `github:<kind>:<level>`, a write one its read too: `pulls:write` gives `github:pulls:read` and `github:pulls:write`; `issues:read` gives `github:issues:read`; `issues:write` gives `github:issues:read` and `github:issues:write`; `checks:read` gives `github:checks:read`; `workflows:write` gives `github:workflows:write`. An OAuth 2.0 connector gives `<connectorId>:<scope>` for each ticked scope. Adding over a matching scope typed by hand takes that base visa over instead of issuing a second one (it is listed in `adopted`). Lowering write to read, or removing an extra, revokes the base visas no longer wanted and the agent's live tokens at that connector that carry a permission its base visas no longer allow; the connections stay, and the other tokens keep working. If a hand-typed base visa still allows it (`github:repo:write`, say), those tokens are left alone. Raising back, or adding the extra again, needs no new approval from the user. `incomplete` and `missingCapabilities` cover extras too. A scope typed by hand stays as it is when a connector is added at a lower level. Each change is audited as `configuration.changed`.
 
 - **One change at a time** per agent and connector, also across API instances. A change that waits more than 15 seconds for another is refused with `409 CONNECTOR_CHANGE_IN_PROGRESS`.
 - **A base visa Helix could not issue** is refused with `409 BASE_VISA_NOT_ISSUED`.

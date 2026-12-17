@@ -29,3 +29,5 @@ A connection link expires 10 minutes after it was made. When the sweep (or the n
 Connector secrets and users' tokens are sealed under a key derived from `HOSTED_KEY_ENCRYPTION_KEY`, so set that too, or they won't survive a restart.
 
 There is no GitHub OAuth App setting. GitHub is connected through Helix's GitHub App, which a Helix operator adds as a connector on the console's **Operator** page. See [Connections](../concepts/connections.md).
+
+The GitHub App needs the permissions Contents (read and write), Metadata (read), Pull requests (read and write), Issues (read and write), Checks (read), Commit statuses (read) and Workflows (read and write), set on the App's settings page at GitHub. After the App gains one, each account or organization that installed it must accept it on GitHub; until then a token that needs it is refused with `upstream_permission_missing`. See [The GitHub App's permissions](../concepts/connections.md#the-github-apps-permissions).

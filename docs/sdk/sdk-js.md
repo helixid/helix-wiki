@@ -283,11 +283,17 @@ const { accessToken } = await connections.getToken({ connection: connection.id }
 
 `appUserId` is your app's own id for the person. Helix doesn't create an account for them, it only remembers which GitHub account they linked. `userRef` is its earlier name and still works; given with a different value, the call is refused before anything is sent (`connection_refused`, `helixCode` `invalid_request`). The SDK signs `userRef` with the same value next to `appUserId`, and reads an answer with no `outcome` as `link_created`, so connect, `getToken`, `list` and `disconnect` still work with a Helix server from before `appUserId`.
 
-GitHub is the `github-app` connector: Helix's GitHub App, with per-repository scopes `repo:read:<owner>/<repo>` and `repo:write:<owner>/<repo>` that `repoScope()` builds. `CONNECTOR_RESOURCES` has `github-app` only, with the resource `https://api.github.com`.
+GitHub is the `github-app` connector: Helix's GitHub App, with per-repository scopes `<kind>:<level>:<owner>/<repo>`. `CONNECTOR_RESOURCES` has `github-app` only, with the resource `https://api.github.com`.
+
+- `githubScope(kind, level, 'owner/repo')` builds one: `repo` (read or write), `pulls` (read or write), `issues` (read or write), `checks` (read) or `workflows` (write). Any other kind or level, or a repository that is not `owner/repo`, throws `ConnectionFlowError` with `helixCode` `invalid_scope`. The types are `GitHubScopeKind`, `GitHubScopeLevel` and `GitHubScopeLevels`; `GITHUB_SCOPE_LEVELS` maps each kind to its levels.
+- `repoScope(level, 'owner/repo')` still works, and is `githubScope('repo', ...)`.
+- `describeScope(scope)` says a scope in words, as the consent page does ("Open and update pull requests in acme/api"); `scopesInWords(scopes)` says several, joined with "; ".
+
+What each scope lets the token do, and the base visas it needs, are in [Connections](../concepts/connections.md#what-an-agent-can-ask-for). `githubScope`, `describeScope`, `scopesInWords`, `missingScopes`, `replaces` and the tool's `extras` come in the minor release after 4.0.0. They need a Helix server with GitHub permissions; an older one refuses the new kinds and sends no replacement fields.
 
 | Method | What it does |
 | --- | --- |
-| `connect({ connector, scopes, appUserId, label?, returnUrl? })` | `POST /v1/connections`. Returns a `ConnectResult` by `outcome`: `{ outcome: 'link_created' \| 'link_reused', connection, authorizationUrl, expiresAt }` or `{ outcome: 'already_connected', connection }`, with no link. `ConnectOutcomes` names the three. `label` defaults to `default`. `returnUrl` must be one of the agent's allowed return URLs. |
+| `connect({ connector, scopes, appUserId, label?, returnUrl? })` | `POST /v1/connections`. Returns a `ConnectResult` by `outcome`: `{ outcome: 'link_created' \| 'link_reused', connection, authorizationUrl, expiresAt, missingScopes?, replaces? }` or `{ outcome: 'already_connected', connection }`, with no link. `missingScopes` and `replaces` are set when the link [replaces](../concepts/connections.md#asking-for-more-than-the-connection-covers) a connection that does not cover everything asked. `ConnectOutcomes` names the three. `label` defaults to `default`. `returnUrl` must be one of the agent's allowed return URLs. |
 | `status(connectionId)` | `GET /v1/connections/:id`. |
 | `list(appUserId, { connector?, userRef? })` | `GET /v1/connections`. The person's live connections held by this agent (active or still being linked), newest first. `list(undefined, { userRef })` takes the earlier name. |
 | `waitUntilActive(connectResult \| connectionId, { timeoutMs?, intervalMs? })` | Polls until active. Given `connect`'s result, it returns at once for `already_connected`. Defaults 600,000 ms and 2,000 ms. Throws `connection_not_active` (denied, expired, revoked) or `connection_timeout`. |
@@ -298,7 +304,9 @@ GitHub is the `github-app` connector: Helix's GitHub App, with per-repository sc
 
 A connection's `status` is `pending`, `authorizing`, `active`, `denied`, `expired` or `revoked`. A `Connection` carries `appUserId` (and `userRef`, the same value).
 
-Errors are `kyaos.connections.ConnectionFlowError` (code `CONNECTION_FLOW_FAILED`) with a `reason` (`connection_refused`, `connection_not_active`, `connection_timeout`, `connection_unreachable`, `connection_resource_required`, `scope_required`), `helixCode` when Helix gave one, and `fixUrl` when Helix sent a link to the console page that fixes it (from `error.fixUrl`, or the token endpoint's `error_uri`). See [Refusals and fix links](../concepts/connections.md#refusals-and-fix-links).
+Errors are `kyaos.connections.ConnectionFlowError` (code `CONNECTION_FLOW_FAILED`) with a `reason` (`connection_refused`, `connection_not_active`, `connection_timeout`, `connection_unreachable`, `connection_resource_required`, `scope_required`), `helixCode` when Helix gave one, and `fixUrl` when Helix sent a link to the page that fixes it (from `error.fixUrl`, or the token endpoint's `error_uri`). That page is in the console, except for `upstream_permission_missing` (HTTP 403), where it is the GitHub App's installation settings on GitHub. See [Refusals and fix links](../concepts/connections.md#refusals-and-fix-links).
+
+`gitEnv` is unchanged. `gh pr create` needs a token with `pulls:write`, plus `repo:write` to push the branch: see [Open a pull request](../concepts/connections.md#open-a-pull-request).
 
 ### Chat tools: `list_connections`, `disconnect_connection`, `request_connection`
 
@@ -308,9 +316,11 @@ Errors are `kyaos.connections.ConnectionFlowError` (code `CONNECTION_FLOW_FAILED
 | --- | --- | --- |
 | `list_connections` | `{ connector? }` | `{ ok: true, connections: [{ connector, label, account, status, scopes }] }` |
 | `disconnect_connection` | `{ connector?, label? }`, both optional | `{ ok: true, disconnected: [...], upstreamRevoked }` |
-| `request_connection` | `{ repository: 'owner/repo', access: 'read' \| 'write' }`, both required | `{ ok: true, status: 'link', authorizationUrl, expiresAt, connectionId }` (a new or reused link) or `{ ok: true, status: 'already_connected', connectionId }`. Never a token. |
+| `request_connection` | `{ repository: 'owner/repo', access: 'read' \| 'write', extras?: [...] }`; `repository` and `access` required | `{ ok: true, status: 'link', authorizationUrl, expiresAt, connectionId }` (a new or reused link, with `missingScopes` and `message` when it replaces the user's connection) or `{ ok: true, status: 'already_connected', connectionId }`. Never a token. |
 
-`request_connection` calls `connect` for `github-app` with the tools' `appUserId`. Its description tells the model to ask for write only when it needs to push; on `link`, to show `authorizationUrl` to the user, ask them to open it, approve on Helix and sign in at GitHub, and wait until they say they are done (the link stops working at `expiresAt`); on `already_connected`, to carry on.
+`request_connection` calls `connect` for `github-app` with the tools' `appUserId`. `extras` adds scopes in the same repository: `pulls` (`pulls:write`), `issues:read`, `issues:write`, `checks` (`checks:read`) and `workflows` (`workflows:write`, only with `access: 'write'`). Repeats are dropped. An unknown extra, both issues levels, or `workflows` with `access: 'read'` comes back as `{ ok: false, error: 'invalid_request', message }` before anything is sent. When the link replaces the user's connection, `missingScopes` lists what it lacks (`[]` when Helix didn't say) and `message` says it in words: "The current connection does not cover: open and update pull requests in acme/api. Show the user this link to approve; the old connection is replaced when they do." `ConnectionTool.inputSchema` properties can now be a list of strings (`ConnectionToolProperty`).
+
+Its description tells the model to ask for write only when it needs to push, and when to ask for each extra (`pulls` to open a pull request, `issues:read` or `issues:write` for issues, `checks` for CI results, `workflows` with write to change workflow files); on `link`, to show `authorizationUrl` to the user, ask them to open it, approve on Helix and sign in at GitHub, and wait until they say they are done (the link stops working at `expiresAt`); on `already_connected`, to carry on.
 
 `disconnect_connection` with no `connector` looks at the user's active connections:
 
