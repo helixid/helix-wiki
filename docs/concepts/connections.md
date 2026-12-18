@@ -20,10 +20,10 @@ Connections run on the hosted service (`api.helixid.dev`). The open-source serve
 
 **What you need.** Only an agent. You don't need a service of your own, a service API key or a request-proof gate.
 
-GitHub is connected through Helix's GitHub App (the `github-app` connector), with the permissions contents (read and write) and metadata (read). Every token is narrowed to the repositories and access the user allowed.
+GitHub is connected through Helix's GitHub App (the `github-app` connector). Every token is narrowed to the repositories and permissions the user allowed. Besides the code, an agent can ask for pull requests, issues, CI results and workflow files: see [What an agent can ask for](#what-an-agent-can-ask-for).
 
 1. **Create the agent** in the [console](https://app.helixid.dev), and take its DID and API key.
-2. **Add GitHub to the agent.** On the agent's page, under **Connectors**, choose **Add to this agent** on GitHub, then **Read only** or **Read and write**. This gives the agent the base visas it needs. You don't type any scope.
+2. **Add GitHub to the agent.** On the agent's page, under **Connectors**, choose **Add to this agent** on GitHub, then **Read only** or **Read and write**, and under **Also allow** anything else the agent needs, such as **Pull requests**. This gives the agent the base visas it needs. You don't type any scope.
 3. **Set the environment:** `HELIX_AGENT_DID` and `HELIX_API_KEY`.
 4. **Run the code below.** The first run prints a link for the user. The user opens it, approves on Helix's page, signs in at GitHub and installs Helix's GitHub App on the repository, all in the same browser. A second run says "Already connected" and goes straight on.
 
@@ -146,7 +146,7 @@ A connection is that link: one person, through your agent, to one account at one
 - **A service visa the user approved.** When the user connects, HelixID issues a service visa (a grant, `DelegationCredential`) for the access the user kept, signed with a key HelixID keeps for that user. It lasts 365 days by default.
 - **The agent's base visas.** The agent's own account must have given it a base visa (a capability attestation, `CapabilityAttestationCredential`) for the matching scope. Adding a connector to the agent in the console does this. HelixID checks it when the connection starts, when the user approves, and on every token request. If the owner takes it away, the next token request is refused.
 
-One person can connect several accounts at one connector; a `label` tells them apart (default `default`). Asking for more later — write after read, another repository — adds a connection next to the earlier one.
+One person can connect several accounts at one connector; a `label` tells them apart (default `default`). Asking for more later — write after read, pull requests after code, another repository — gives a link that replaces the earlier connection once the user approves it: see [Asking for more than the connection covers](#asking-for-more-than-the-connection-covers).
 
 `userRef` (connections) and `forUser` (consent) are the earlier names of `appUserId`. They still work. Given together with `appUserId`, they must have the same value. The SDKs also sign `userRef` with the same value next to `appUserId`, so a Helix server from before `appUserId` reads the person too.
 
@@ -160,18 +160,64 @@ Which connectors a deployment runs is listed at `GET /v1/connectors`, with each 
 
 Connecting takes two steps at GitHub: the user signs in to GitHub, then installs Helix's GitHub App on the repositories the agent asked for. HelixID keeps the installation.
 
-The agent never gets a long-lived GitHub token. On every token request HelixID mints a fresh installation token narrowed to exactly the repositories and the one permission asked for, so GitHub itself refuses anything outside them: a read token cannot push. Installation tokens last an hour. HelixID keeps them sealed until then, so a disconnect can revoke them at GitHub.
+The agent never gets a long-lived GitHub token. On every token request HelixID mints a fresh installation token narrowed to exactly the repositories and the permissions asked for, so GitHub itself refuses anything outside them: a read token cannot push, and a code token cannot open a pull request. Installation tokens last an hour. HelixID keeps them sealed until then, so a disconnect can revoke them at GitHub.
 
-There are two kinds of names:
+#### What an agent can ask for
 
-- **What the agent asks for**, one repository each: `repo:read:<owner>/<repo>` (clone and fetch, no push) or `repo:write:<owner>/<repo>` (also push). `repoScope()` (`repo_scope()` in Python) builds them.
-- **The agent's base visas**, which its owner gives it by adding GitHub on the agent's page: **Read only** gives `github:repo:read`; **Read and write** gives `github:repo:read` and `github:repo:write`. An owner may still type these scopes by hand instead.
+A scope is `<kind>:<level>:<owner>/<repo>`, one repository and one permission each. `githubScope(kind, level, 'owner/repo')` (`github_scope(kind, level, "owner/repo")` in Python) builds them. `repoScope()` (`repo_scope()`) still builds the code scope.
 
-**Read and write also covers read.** A connection the user approved for read and write serves read requests too. A read request gets a read-only token. One token carries one permission, so a single token request cannot ask for read and write together.
+| Scope | What the token can do | GitHub permission on the token |
+| --- | --- | --- |
+| `repo:read:o/r` | Read code: clone and fetch, no push | Contents: read |
+| `repo:write:o/r` | Read and push code | Contents: write |
+| `pulls:read:o/r` | Read pull requests | Pull requests: read |
+| `pulls:write:o/r` | Open and update pull requests | Pull requests: write |
+| `issues:read:o/r` | Read issues | Issues: read |
+| `issues:write:o/r` | Open, edit and comment on issues | Issues: write |
+| `checks:read:o/r` | See CI results | Checks: read and Commit statuses: read |
+| `workflows:write:o/r` | Change GitHub Actions workflow files (`.github/workflows`) | Workflows: write |
+
+Every token also gets Metadata: read, which GitHub always needs. `checks` is read only and `workflows` is write only. Any other kind or level is not a scope: the SDKs throw `invalid_scope` before sending anything, and Helix refuses it with `400 invalid_scope`.
+
+**Write covers read** of the same kind in the same repository (owner and repo compared without case). A connection the user approved for `repo:write` serves `repo:read` requests too, and a read request gets a read-only token. **One kind never covers another**: a connection for `repo:write` cannot open a pull request. That needs `pulls:write`.
+
+#### The agent's base visas
+
+The agent's owner gives it base visas by adding GitHub on the agent's page. Each option issues `github:<kind>:<level>`. A write option issues both the read and the write base visa, as code always has:
+
+| Console option | Base visas |
+| --- | --- |
+| **Read only** (code) | `github:repo:read` |
+| **Read and write** (code) | `github:repo:read`, `github:repo:write` |
+| **Pull requests** | `github:pulls:read`, `github:pulls:write` |
+| **Issues**, read | `github:issues:read` |
+| **Issues**, read and write | `github:issues:read`, `github:issues:write` |
+| **CI results** | `github:checks:read` |
+| **Workflow files** (only with **Read and write**) | `github:workflows:write` |
+
+The rule: `<kind>:read:o/r` needs `github:<kind>:read` or `github:<kind>:write`, and `<kind>:write:o/r` needs `github:<kind>:write`. An owner may still type these base visas by hand instead.
 
 **A token names its scope.** Every token request names the scope it is for, such as `repo:read:acme/api`: Helix never picks one. Without a scope the SDKs throw `scope_required` ("Name the scope, e.g. repo:read:owner/repo") and send nothing, and Helix refuses the request with `400 invalid_scope`.
 
+**One set of permissions per token.** GitHub gives a token one set of permissions for every repository it names. So one token request must ask for the same kind:level pairs on every repository it names, and one level of each kind. Otherwise it is refused with `400 invalid_scope`, "Ask for one set of permissions per token: …", followed by what each repository asked. For example, `repo:read` and `repo:write` together go in separate requests; so do `repo:write` on one repository and `pulls:write` only on another. `repo:write` with `pulls:write`, on each repository named, is one token.
+
 All repositories of one connection must belong to one GitHub account.
+
+#### The GitHub App's permissions
+
+Helix's GitHub App must hold every permission a token may ask for. Whoever owns the App (the Helix operator, for an enterprise install) adds these on the App's settings page at GitHub, under **Permissions**:
+
+| App permission | Access | For |
+| --- | --- | --- |
+| Contents | Read and write | code |
+| Metadata | Read | every token |
+| Pull requests | Read and write | `pulls` |
+| Issues | Read and write | `issues` |
+| Checks | Read | `checks` |
+| Commit statuses | Read | `checks` |
+| Workflows | Read and write | `workflows` |
+
+When the App gains a permission, GitHub asks the owner of each account or organization where it is installed to accept it. Until they do, a token that needs it is refused with `upstream_permission_missing`: see [Refusals and fix links](#refusals-and-fix-links).
 
 ### OAuth 2.0 connectors (`oauth2`)
 
@@ -188,6 +234,55 @@ Any OAuth 2.0 service can be added as a connector: an operator enters its endpoi
 | `already_connected` | An active connection already covers everything you asked (a write connection covers read). | Nothing. There is no link and nothing for the user to do. |
 
 So an agent can call `connect` every time it starts. `waitUntilActive` (`wait_until_active`) takes `connect`'s result and returns at once when it was `already_connected`.
+
+### Asking for more than the connection covers
+
+Before, an agent whose user had connected GitHub for write could push but could not open a pull request: GitHub answered "Resource not accessible by integration", because the token carried the code permission only. Asking again for the same access said `already_connected`, with no way to add more. Now the agent asks for the new permission, and gets a link that replaces the connection.
+
+When no active connection covers everything asked, but the user has a live one for the same agent, connector, person and label, `connect` answers `link_created` (or `link_reused` for the same waiting request) with two more fields:
+
+- `missingScopes` (`missing_scopes` in Python): the asked scopes that connection does not cover.
+- `replaces`: that connection's id.
+
+The link asks for that connection's scopes and the new ones together, without repeats; where both name the same kind on the same repository, the higher level is kept. The earlier scopes are carried over only while the agent's base visa still allows them. The asked scopes are checked against the base visa as usual.
+
+- **Approved:** the new connection becomes active, and the one it replaces is revoked at once — its service visa, its live tokens, status `revoked` — audited as "replaced by `<new id>`".
+- **Declined, or the link expires:** the earlier connection stays as it was.
+
+For GitHub, a connection holds one GitHub account's repositories. Asking for a repository of another account gives a plain new link, without `replaces`, and the two connections stay side by side.
+
+An older SDK ignores the two fields and sees a plain `link_created`. A Helix server from before this sends neither.
+
+<Tabs groupId="sdk-language">
+<TabItem value="ts" label="TypeScript">
+
+```typescript
+const scopes = [
+  kyaos.connections.repoScope('write', 'acme/api'),
+  kyaos.connections.githubScope('pulls', 'write', 'acme/api'),
+]
+const started = await connections.connect({ connector: 'github-app', scopes, appUserId })
+if (started.outcome !== 'already_connected' && started.replaces) {
+  console.log(`Your GitHub connection does not cover: ${kyaos.connections.scopesInWords(started.missingScopes ?? [])}`)
+}
+```
+
+</TabItem>
+<TabItem value="py" label="Python">
+
+```python
+from helix_sdk.connections import github_scope, repo_scope
+
+scopes = [repo_scope("write", "acme/api"), github_scope("pulls", "write", "acme/api")]
+started = connections.connect("github-app", scopes, app_user_id=app_user_id)
+if started.get("replaces"):
+    print(f"Your current connection does not cover {started['missing_scopes']}; approve the new link")
+```
+
+</TabItem>
+</Tabs>
+
+`describeScope(scope)` says one scope in words, as the consent page does ("Open and update pull requests in acme/api"), and `scopesInWords(scopes)` says several, joined with "; " (JavaScript).
 
 **An abandoned link** — one nobody finishes — expires after 10 minutes. Any GitHub token it picked up on the way is revoked at GitHub and deleted. A background sweep expires such links even when nobody asks about them again.
 
@@ -207,11 +302,14 @@ A return URL that is not on the list is refused with `400 return_url_not_allowed
 
 The agent shows the user the link it was given. It opens HelixID's page **Connect your `<connector>` account**. The page names the agent and lists what it asks for:
 
-- **Each repository** (or, for other connectors, each scope) is a ticked checkbox. The user can untick any of them.
-- **A repository asked for write** offers **Read and push** or **Read only**, so the user can lower it.
+- **Each repository's code** (or, for other connectors, each scope) is a ticked checkbox. The user can untick any of them.
+- **Code asked for write** offers **Read and push** or **Read only**, so the user can lower it. Lowering it also leaves out workflow files for that repository, since they need code write.
+- **Each other permission** is one ticked line in words: "Open and update pull requests in o/r", "Read pull requests in o/r", "Open, edit and comment on issues in o/r", "Read issues in o/r", "See CI results (checks and commit statuses) in o/r", "Change GitHub Actions workflow files in o/r".
 - **At least one item must stay ticked.** With none ticked, **Continue** counts as **Decline**.
 
 The service visa and the connection get exactly what the user kept. The agent asks once for read and write, and the user keeps it or lowers it. The page also says when the link expires, in minutes and as a UTC time.
+
+**A link that replaces a connection** says so above the list: "`<Agent>` already has access through an earlier approval. It now also asks for: …", naming the new items. Each item has a small **already shared** or **new** mark, and every item stays tickable. Below the list the page says that **Continue** replaces the earlier approval with this one, and **Decline** keeps the earlier one as it is.
 
 **The same browser, from start to end.** Opening the link ties the connection to that browser. Continue, Decline, the GitHub App install step and the return from GitHub must all happen in it. Anywhere else, the user sees a page titled **Open the link in the same browser** (`403 connection_browser_mismatch`), which asks them to open the agent's link again in that browser and go on from there. Opening the link again in another browser moves it there. A form sent from another site is refused with `403 connection_cross_site`. This way the link alone, which the agent also holds, cannot approve anything.
 
@@ -228,10 +326,13 @@ A refusal is a `ConnectionFlowError` with Helix's code in `helixCode` (`helix_co
 | The connection was revoked | `connection_inactive`, `grant_revoked` | **Linked accounts**, filtered to the agent |
 | The account's email is not verified | `EMAIL_NOT_VERIFIED` | The verify-email page |
 | The return URL is not allowed | `return_url_not_allowed` | The agent's page |
+| Helix's GitHub App was not given a permission the token needs (`403`) | `upstream_permission_missing` | The App's installation settings on GitHub |
+
+**`upstream_permission_missing`.** The App gained a permission (for example Pull requests), and the owner of the account or organization where it is installed has not accepted it yet. GitHub refuses the token, and Helix says so: "The HelixID GitHub App on `<account>` has not been given Pull requests (write) yet: the account owner accepts the new permission on GitHub". The fix link goes to the installation's settings page, where that owner accepts it: `https://github.com/settings/installations/<id>` for a user account, `https://github.com/organizations/<login>/settings/installations/<id>` for an organization. Show it to whoever owns that GitHub account. If the App itself lacks the permission, its owner adds it first: see [The GitHub App's permissions](#the-github-apps-permissions). A token for a repository the installation does not cover is a different refusal, `upstream_repository_unavailable`.
 
 Other refusals of the token request include `400 invalid_scope`, for a request that names no scope or a scope the connector does not have.
 
-Show the link to the agent's owner, not to the person using the agent.
+Show a console link to the agent's owner, not to the person using the agent.
 
 <Tabs groupId="sdk-language">
 <TabItem value="ts" label="TypeScript">
@@ -310,13 +411,49 @@ subprocess.run(["gh", "pr", "list", "--repo", "octo-org/website"], env=env, chec
 </TabItem>
 </Tabs>
 
+### Open a pull request
+
+A token does only what its scopes allow. `gh pr create` needs `pulls:write` for the repository, and pushing the branch first needs `repo:write`. Ask for both in `connect`, and name both in the token request, so one token does both (each repository named asks for the same pair). A token with `repo:write` alone pushes, but GitHub refuses the pull request with "Resource not accessible by integration".
+
+The agent's owner ticks **Read and write** and **Pull requests** on the agent's GitHub connector for this.
+
+<Tabs groupId="sdk-language">
+<TabItem value="ts" label="TypeScript">
+
+```typescript
+const scope = [
+  kyaos.connections.repoScope('write', 'acme/api'),
+  kyaos.connections.githubScope('pulls', 'write', 'acme/api'),
+]
+const { accessToken } = await connections.getToken({ connection: connection.id }, { scope })
+const env = { ...process.env, ...kyaos.connections.gitEnv(accessToken) }
+execFileSync('git', ['push', 'origin', 'fix-typo'], { cwd: 'api', env, stdio: 'inherit' })
+execFileSync('gh', ['pr', 'create', '--repo', 'acme/api', '--head', 'fix-typo', '--fill'], { cwd: 'api', env, stdio: 'inherit' })
+```
+
+</TabItem>
+<TabItem value="py" label="Python">
+
+```python
+from helix_sdk.connections import github_scope, repo_scope
+
+scopes = [repo_scope("write", "acme/api"), github_scope("pulls", "write", "acme/api")]
+token = connections.get_token(connection=connection["id"], scope=scopes)
+env = {**os.environ, **kyaos.connections.git_env(token)}
+subprocess.run(["git", "push", "origin", "fix-typo"], env=env, check=True)
+subprocess.run(["gh", "pr", "create", "--repo", "acme/api", "--head", "fix-typo", "--fill"], env=env, check=True)
+```
+
+</TabItem>
+</Tabs>
+
 ## The connections client
 
 Every call to Helix is a request the agent signs with its own DID key, and the token request is an RFC 8693 token exchange (`POST /v1/token`). The JavaScript client is `kyaos.connections.createConnectionsClient({ helixUrl, signer })`; the Python one is `kyaos.connections.create_connections_client(helix_url, signer)`, synchronous, with keyword arguments.
 
 | JavaScript | Python | What it does |
 | --- | --- | --- |
-| `connect({ connector, scopes, appUserId, label?, returnUrl? })` | `connect(connector, scopes, app_user_id=, label=, return_url=)` | Starts a connection. Returns the [outcome](#asking-again-what-connect-answers): `{ outcome, connection, authorizationUrl?, expiresAt? }`. |
+| `connect({ connector, scopes, appUserId, label?, returnUrl? })` | `connect(connector, scopes, app_user_id=, label=, return_url=)` | Starts a connection. Returns the [outcome](#asking-again-what-connect-answers): `{ outcome, connection, authorizationUrl?, expiresAt?, missingScopes?, replaces? }` (Python adds `missing_scopes`). |
 | `status(connectionId)` | `status(connection_id)` | The connection: `pending`, `authorizing`, `active`, `denied`, `expired` or `revoked`. |
 | `list(appUserId, { connector? })` | `list(app_user_id, connector=)` | The person's live connections held by this agent, newest first. |
 | `waitUntilActive(result \| id, { timeoutMs?, intervalMs? })` | `wait_until_active(result \| id, timeout_seconds=, interval_seconds=)` | Waits until the user finished, up to 10 minutes by default. At once for `already_connected`. |
@@ -335,10 +472,21 @@ With `{ connection }` and no `resource`, HelixID uses the connection's connector
   - With no `connector`, it looks at the person's active connections. With exactly one connected account (one connector and label; a read and a later write service visa there count as one), it disconnects it. With several, it returns `{ok: false, error: 'connector_required', connections: [...]}` so the model can ask which one. With none, it returns `{ok: false, error: 'connection_not_found'}`.
   - On success it returns `{ok: true, disconnected: [...], upstreamRevoked}`. HelixID revokes the service visas and the upstream tokens.
 
-- **`request_connection`** — input `{repository, access}`, both required: `repository` as `owner/repo`, `access` `read` (clone and fetch) or `write` (also push). It calls `connect` for GitHub with the tools' `appUserId`. It never returns a token.
+- **`request_connection`** — input `{repository, access, extras?}`: `repository` as `owner/repo`, `access` `read` (clone and fetch) or `write` (also push), both required. `extras` asks for more in the same repository:
+
+  | Extra | Scope |
+  | --- | --- |
+  | `pulls` | `pulls:write` |
+  | `issues:read` | `issues:read` |
+  | `issues:write` | `issues:write` |
+  | `checks` | `checks:read` |
+  | `workflows` | `workflows:write`, only with `access: 'write'` |
+
+  An unknown extra, both issues levels, or `workflows` with `access: 'read'` is refused before anything is sent, with `{ok: false, error: 'invalid_request', message}`. It calls `connect` for GitHub with the tools' `appUserId`. It never returns a token.
   - `{ok: true, status: 'link', authorizationUrl, expiresAt, connectionId}` (a new or reused link): the model shows `authorizationUrl` to the user, asks them to open it, approve on Helix and sign in at GitHub, and waits until they say they are done before using the repository. The link stops working at `expiresAt`.
+  - When the link [replaces](#asking-for-more-than-the-connection-covers) the user's connection, the answer also has `missingScopes` and a `message`, for example: "The current connection does not cover: open and update pull requests in acme/api. Show the user this link to approve; the old connection is replaced when they do."
   - `{ok: true, status: 'already_connected', connectionId}`: the user already connected it. The model carries on; there is nothing for the user to do.
-  - The tool's description tells the model this, and to ask for write only when it needs to push.
+  - The tool's description tells the model this, to ask for write only when it needs to push, and when to ask for each extra: `pulls` to open a pull request, `issues:read` or `issues:write` for issues, `checks` for CI results, and `workflows` (with write) to change workflow files.
 
 ## From the command line
 
@@ -351,6 +499,12 @@ helix connect github --repo acme/api --access read --app-user-id u_42
 ```
 
 It prints the link or "already connected", waits for the user, gets a token and makes one harmless GitHub call, then prints success or Helix's refusal with its fix link. It never prints the token. `helix connections list` and `helix connections disconnect` do the rest.
+
+`--with` asks for more than the code in the same repository, comma-separated: `pulls`, `issues` (read and write), `issues:read`, `checks` and `workflows`. `workflows` without `--access write` is refused before anything is sent. When the person's connection doesn't cover everything asked, it prints "Your current connection does not cover: …; approve the new link (it replaces the old connection)". See [`helix connect`](../sdk/cli.md#connections).
+
+```bash
+helix connect github --repo acme/api --access write --with pulls,checks --app-user-id u_42
+```
 
 ## In the console
 
@@ -368,22 +522,28 @@ The **Connections** page has two tabs:
 Each agent has its own page (from **Agent page** on its passport, the registry's My agents, or the Connections page). It has:
 
 - **Connectors**, the main part. Every connector the operator turned on is listed, with **Add to this agent**.
-  - GitHub asks for a level: **Read only** or **Read and write**. Another connector asks which of its scopes to tick.
-  - **Change level** (or **Change scopes**) changes it. Lowering read and write to read only revokes the write base visa, and at once the write tokens already handed out. The connections stay: token requests that name a read scope keep working, and write requests are refused with `capability_missing`. If a hand-typed `github:repo:write` base visa remains, the agent can still push: its write tokens are not revoked, and the console says so. The console says what happened, for example "Changed GitHub to Read only. 1 base visa revoked; existing connections stay. 2 write tokens already handed out were revoked." Raising back to read and write needs no new approval from the user.
+  - GitHub asks for a level for the code: **Read only** or **Read and write**. Under **Also allow** the owner can tick more, each with its own [base visas](#the-agents-base-visas):
+    - **Pull requests**: open and update pull requests.
+    - **Issues**: read issues, with a **Write** box to also open, edit and comment on them.
+    - **CI results**: see checks and commit statuses.
+    - **Workflow files**: change `.github/workflows` files. Only with **Read and write**; unticking Write unticks it.
+
+    The card then says the level and what else is allowed, for example "Read and write · Pull requests · CI results". Another connector asks which of its scopes to tick.
+  - **Change access** (or **Change scopes**) changes it. Unticking an option revokes its base visas, and at once the live tokens already handed out that carry that permission; the connections stay. Ticking it again needs no new approval from the user. Lowering to read only while **Workflow files** is ticked turns Workflow files off too (the API refuses read only with Workflow files: "Workflow files need Write"). Lowering read and write to read only revokes the write base visa, and at once the write tokens already handed out. The connections stay: token requests that name a read scope keep working, and write requests are refused with `capability_missing`. If a hand-typed `github:repo:write` base visa remains, the agent can still push: its write tokens are not revoked, and the console says so. The console says what happened, for example "Changed GitHub to Read only. 1 base visa revoked; existing connections stay. 2 write tokens already handed out were revoked." Raising back to read and write needs no new approval from the user.
   - When the agent also holds a hand-typed base visa beside an added connector, the connector shows a note, for example "This agent also has `github:repo:write` as a manual base visa, so it can still push.", with **Remove manual base visa**.
   - **Remove** revokes the connector's base visas and ends the agent's connections for it at once. Its users must connect again. If a connection could not be ended, the console says "GitHub is not fully removed: …", with how many connections could not be ended, and "Remove GitHub again to finish". The connector stays listed as incomplete until you do.
   - One change at a time: while another change to the same connector on the same agent is running, a second one waits, and after 15 seconds is refused (`409 CONNECTOR_CHANGE_IN_PROGRESS`). The console says "Another change to this connector is in progress; try again in a moment."
   - When Helix cannot issue a base visa the connector needs (`409 BASE_VISA_NOT_ISSUED`), nothing is changed, and the console says "Helix could not issue the base visa this connector needs, so nothing was changed. Try again in a moment.", followed by Helix's reason.
-  - For an agent that is not active yet, an added connector shows "Added: Read and write — base visas are issued when the agent becomes active", with no base visas listed. **Change level** and **Remove** still work.
+  - For an agent that is not active yet, an added connector shows "Added: Read and write — base visas are issued when the agent becomes active", with no base visas listed. **Change access** and **Remove** still work.
   - When the agent already holds a matching scope typed by hand, the connector shows as **Available (manual scope)**. **Add** turns it into a connector-managed one, without issuing a second base visa.
   - A connector the operator has turned off since can only be removed. A revoked agent gets no **Add** or **Change**.
 - **What it holds**: the agent's base visas and service visas. A base visa a connector added is marked "added by the GitHub connector" (also on the passport). It has no **Remove** button; **Change in Connectors** jumps to that connector and highlights it.
 - **Allowed return URLs**: the list `returnUrl` must match, up to 20.
 - **Linked accounts**: this agent's, with **Revoke**, in a side column, with a link to the filtered **Linked accounts** tab.
 
-**Incomplete and Repair.** A connector whose base visa was revoked some other way shows as "Incomplete: missing `github:repo:write`" (or whatever is missing), with **Repair**. Repair issues what is missing again.
+**Incomplete and Repair.** A connector whose base visa was revoked some other way shows as "Incomplete: missing `github:repo:write`" (or whatever is missing, `github:pulls:write` say), with **Repair**. Repair issues what is missing again.
 
-Revoking a connector-managed scope by hand is refused with `409 CONNECTOR_MANAGED`, with a link to the connector. Change its level or remove the connector instead.
+Revoking a connector-managed scope by hand is refused with `409 CONNECTOR_MANAGED`, with a link to the connector. Change its access or remove the connector instead.
 
 ### Agent onboarding
 
