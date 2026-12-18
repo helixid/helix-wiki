@@ -226,6 +226,8 @@ Other agent-side helpers:
 
 Service-side helpers (the gate uses them through `createServiceLoginConsent`): `createConsentRequest` (`POST /v1/consent/requests`), `signConsentPass` (a pass lives 120 s at most), `consentPageUrl`, `unsignedRootGrant`.
 
+For HelixID OAuth sign-in ([MCP Access](../concepts/mcp-access.md)), the service's login page signs a login assertion with `signOAuthLoginAssertion({ helixUrl, signer, authorizationId, serviceUserId })` (typ `helix-oauth-login+jwt`, 120 s at most) and sends the browser to `oauthLoginUrl(helixUrl, assertion)`. `createHelixOAuthLogin` in [`@helixid/mcp-middleware`](./mcp.md#helixid-oauth) wraps both.
+
 Errors are `ConsentFlowError` (code `CONSENT_FLOW_FAILED`) with a `reason`: `consent_request_refused`, `consent_hop_invalid`, `consent_not_approved`, `consent_timeout`, `consent_lookup_refused`, `consent_withdrawal_refused`, `consent_url_invalid`, `consent_unreachable`, `helix_url_mismatch`, `for_user_required`, `app_user_id_conflict`; `helixCode` when Helix gave one; and `fixUrl` when Helix sent a link to the console page that fixes it.
 
 The consent lookups still send the id to Helix under its earlier name, `forUser`, which every Helix reads. Nothing changes for you.
