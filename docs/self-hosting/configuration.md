@@ -166,6 +166,25 @@ An agent or service with `didHosting: "own"` publishes its `did.json` and `card.
 | `CONSENT_MAX_WINDOW_SECONDS` | `31536000` (365 days) | 60 s to 5 years | The longest service visa a consent request may ask for. |
 | `USER_KEY_SHRED_INTERVAL_SECONDS` | `3600` | 0–86400 | How often the server shreds user consent keys whose service visas have all expired. `0` turns the job off; run it with `POST /v1/consent/keys/shred` instead. |
 
+## OAuth authorization server
+
+For the authorization server MCP clients sign in through ([HTTP API](../sdk/http-api.md#oauth-authorization-server-for-mcp-clients),
+[MCP Access](../concepts/mcp-access.md)), when the server mounts `oauthAuthorizationServerRoutes`: core's reference server
+and the hosted API do; the open-source `helixid` server does not yet.
+
+| Variable | Default | Bounds | Notes |
+| --- | --- | --- | --- |
+| `HELIX_OAUTH_SIGNING_KEY` | per-process key | Ed25519, hex | Signs access tokens. **Required with `NODE_ENV=production`**, and must differ from `HELIX_SIGNING_KEY` and `AUDIT_RECORDER_SIGNING_KEY`. Unset elsewhere, a random key is made at each start, so tokens do not survive a restart. Leave it out rather than empty: an empty value fails validation. |
+| `HELIX_OAUTH_SIGNER_DID`, `HELIX_OAUTH_SIGNING_KID` | the key's `did:key`, `oauth-1` | — | Tokens carry `kid` `<did>#<fragment>`. |
+| `HELIX_OAUTH_PREVIOUS_PUBLIC_KEYS` | none | JSON array | After a key rotation: the retired public JWKs (each with its `kid`), still published at `/oauth/jwks.json` until their tokens expire. |
+| `HELIX_OAUTH_ACCESS_TOKEN_TTL_SECONDS` | `600` | 60–3600 | Access-token lifetime. |
+| `HELIX_OAUTH_REFRESH_TOKEN_TTL_DAYS` | `30` | 1–365 | Refresh-token lifetime. Refresh tokens rotate on every use. |
+| `HELIX_OAUTH_AUTHORIZATION_TTL_SECONDS` | `600` | 60–3600 | How long a sign-in (login and consent) may take. |
+| `HELIX_OAUTH_CODE_TTL_SECONDS` | `60` | 10–600 | Authorization-code lifetime. |
+| `HELIX_OAUTH_CLIENT_IDLE_DAYS` | `90` | 0–3650 | Registered clients unused this long are disabled. `0`: never. |
+| `HELIX_OAUTH_SWEEP_INTERVAL_SECONDS` | `300` | 0–86400 | How often unanswered authorizations expire and idle clients are disabled. `0` turns the sweep off. |
+| `HELIX_OAUTH_DCR_ENABLED` | `true` | `true`, `false` | Open dynamic client registration at `/oauth/register`. |
+
 ## Tokens and TTLs
 
 The schema still accepts these four variables, but the server reads none of them:

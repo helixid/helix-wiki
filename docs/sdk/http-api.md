@@ -3,7 +3,7 @@ id: http-api
 title: HTTP API
 sidebar_label: HTTP API
 sidebar_position: 8
-description: The HelixID HTTP routes — agents and key custody, services, consent, service visas, verification, credentials, status lists, revocation, registry, audit, and the hosted service's connections.
+description: The HelixID HTTP routes — agents and key custody, services, consent, service visas, verification, credentials, status lists, revocation, registry, audit, the OAuth authorization server for MCP clients, and the hosted service's connections.
 ---
 
 # HTTP API
@@ -241,6 +241,46 @@ The key is generated when the server starts. No route issues session tokens any 
 
 The `/v1/audit-log` and `/v1/audit` routes take the admin key as `x-admin-api-key` or as `Authorization: Bearer <key>`. The gate in `@helixid/mcp-middleware` and `helix_mcp_middleware` sends audit by itself to `/v1/audit/submissions`, with the key in `HELIX_API_KEY`: on a self-hosted server that is the admin key, on the hosted API the service's own API key. At startup it calls `/v1/audit/check`.
 
+## OAuth authorization server for MCP clients
+
+An OAuth 2.1 authorization server for MCP clients that speak the MCP authorization spec, so they can call a provider's MCP
+server as verified agents without holding a KYA-OS key. Served by the hosted API and by `@helixid/core`'s reference
+server (`oauthAuthorizationServerRoutes`); the open-source `helixid` server does not mount it yet. How it fits together:
+[MCP Access](../concepts/mcp-access.md).
+
+The endpoints MCP clients call:
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/.well-known/oauth-authorization-server` | Open | RFC 8414 metadata: endpoints, `code` with PKCE `S256` only, grant types `authorization_code` and `refresh_token`, client authentication `none` or `client_secret_basic`. |
+| `GET` | `/oauth/jwks.json` | Open | The access-token signing keys (Ed25519), the current one first, then retired ones still in use. |
+| `POST` | `/oauth/register` | Open | RFC 7591 dynamic client registration (JSON). Answers `403` when turned off (`HELIX_OAUTH_DCR_ENABLED=false`). |
+| `GET` | `/oauth/authorize` | Browser | The authorization request: `response_type=code`, `client_id`, `redirect_uri`, `code_challenge` (S256), `state`, `scope`, and `resource` (required: the registered MCP server URL). Sends the browser to the resource's `loginUrl` with `?helix_authorization=<id>`. |
+| `GET` | `/oauth/authorize/login?assertion=` | Browser | Back from the provider's login: the assertion (`typ: helix-oauth-login+jwt`, signed by the service's DID, audience `<API>/oauth/authorize/login`, at most 120 s) names the authorization and the provider's user. On to the consent page, or straight back to the client when a live grant already covers the request. |
+| `GET` | `/oauth/authorize/consented?authorization=` | Browser | Back from the consent page; to the client's `redirect_uri` with a code (and `iss`), or an error. |
+| `POST` | `/oauth/token` | Client | Form post. `authorization_code` (with `code_verifier`) or `refresh_token`. Answers an access token (RFC 9068 JWT, `typ: at+jwt`, 600 s by default) and a refresh token that rotates on every use; reusing an old one revokes its family. |
+| `POST` | `/oauth/revoke` | Client | RFC 7009 revocation of an access or refresh token. |
+| `POST` | `/oauth/introspect` | Service | RFC 7662 introspection. Refused unless the host decides who may call it (on the hosted API: a service, with one of its own API keys as HTTP Basic). |
+
+Clients authenticate by `client_secret_basic` or, for a public client, `client_id` alone. Discovery, registration, token,
+revocation and introspection answer any origin (`Access-Control-Allow-Origin: *`, no credentials), so browser-based MCP
+clients can call them. The access token's claims: `iss` (the API), `aud` (the MCP server URL), `sub` (a hash of the
+service DID and the provider's user id), `act.sub` (the Helix-held agent's DID), `scope`, `client_id`, `helix_grant`
+(the grant it rests on), `helix_service`, `sid`.
+
+A service registers its MCP servers and sees the clients connected to them:
+
+| Method | Path | Input | Response |
+| --- | --- | --- | --- |
+| `GET` | `/v1/oauth/resources?serviceDid=` | — | `{ resources }`: the service's live registrations. |
+| `POST` | `/v1/oauth/resources` | `{ serviceDid, resource, loginUrl, scopes, displayName?, logoUrl?, defaultScopes?, registrationPolicy?, allowedClientIds?, grantWindowSeconds? }` | `201` with the registration. `resource` is the MCP server URL and `loginUrl` the provider's login page: both https, or http on a loopback host. `registrationPolicy` is `open` (default) or `allowlist`. `409` when the URL is already registered. |
+| `GET`, `PATCH`, `DELETE` | `/v1/oauth/resources/:id` | `PATCH`: the fields to change (not `resource` or `serviceDid`). | The registration; `DELETE` revokes it (`204`). |
+| `GET` | `/v1/oauth/resources/:id/bindings` | — | `{ bindings }`: the agents Helix holds for clients and users of this service. |
+| `DELETE` | `/v1/oauth/bindings/:id` | — | Revokes one client's agent for one user (`204`). |
+
+On a self-hosted server these need the admin key. On the hosted API they need a signed-in console session of the account
+that owns the service (an API key is refused).
+
 ## The hosted API
 
 `https://api.helixid.dev` serves the core routes above, except the legacy enrollment and service routes: `POST /v1/enrollment-tokens`, `POST /v1/onboard`, `POST /v1/challenges` and `/v1/challenges/:challengeId/verify`, and the core `POST /v1/services` (services are enrolled under the account instead). It adds its own:
@@ -251,6 +291,8 @@ The `/v1/audit-log` and `/v1/audit` routes take the admin key as `x-admin-api-ke
 - **Connections.** `/v1/connections`, `/v1/token` and `/v1/connectors`: HelixID brokers an agent's access to a user's account at another service, such as GitHub. See [below](#connections-and-agent-connectors) and [Connections](../concepts/connections.md).
 - **Agent connectors and return URLs** (`/v1/account/agents/:agentDid/…`): which connectors each agent may use, and where the connection pages may send its users back. See [below](#account-routes-agent-connectors-and-return-urls).
 - **Operator routes** (`/v1/operator/…`), for accounts with the operator role.
+- **The OAuth authorization server** for MCP clients ([above](#oauth-authorization-server-for-mcp-clients)), with per-IP limits on registration, the browser steps and the token endpoints. The agents it creates for clients are Helix-held, controlled by the Helix issuer, and count toward neither the account's agent limit nor its daily credential quota.
+- **MCP access summary.** `GET /v1/account/audit/access-summary?interval=day|hour&since=&until=&service=<did>` (signed-in session): the account's MCP servers' calls let through and refused, by how the caller was identified (`kyaos`, `helixOauth`, `oauth`, `legacy`, `unidentified`, `unknown`), per hour or day; totals with `verified`, `keyBased` and `verifiedShare`; `upgradeRefusals` (calls refused because a tool needs a verified agent) and `distinctVerifiedAgents`. Default 30 days; at most 168 hourly or 366 daily buckets. The console's Audit page shows it as the MCP access panel.
 - **The Helix agent registry**: search and registration at `/agent/registry` and `POST /mcp`.
 
 Routes that need the self-hosted admin key, such as `POST /v1/status-list` or the revocation webhooks, answer `403` there. `POST /v1/agents/:did/sign` works on the hosted API for an agent whose key Helix holds, with that agent's API key.

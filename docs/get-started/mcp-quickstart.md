@@ -153,4 +153,10 @@ SERVICE_DID=did:web:orders.example pnpm --filter @helixid/example-mcp-order-mana
 - **Several identity providers.** Set `OAUTH_ISSUERS` to a JSON array of trusted tenants: provider presets (`entra`,
   `auth0`, `okta`, `keycloak`) or plain `{ "issuer": ... }` entries. Tokens are routed to their issuer by `iss`; an
   issuer not in the list is refused.
+- **HelixID OAuth, your own keys, verified-only tools.** `HELIX_OAUTH_URL` accepts tokens from HelixID's authorization
+  server (no default: point it at your Helix API) and names it in the metadata, so MCP clients with no SDK sign in
+  there; `HELIX_OAUTH_LOGIN_USERS` (demo accounts, with `SERVICE_DID` and `SERVICE_SIGNING_KEY`) turns on the sample's
+  own `/oauth/login` page. `LEGACY_API_KEYS` accepts the service's own keys (a JSON object, key to
+  `{ principal, scopes? }`, in `x-api-key` or `LEGACY_API_KEY_HEADER`). `CREDENTIALS_REQUIRED_TOOLS=refund_order`
+  keeps a tool for verified agents; others get a 401 with `UPGRADE_MESSAGE`. See [MCP Access](../concepts/mcp-access.md).
 - **Your own server.** [MCP Integration](../integrations/mcp.md) explains how the sample is wired and how to do the same.

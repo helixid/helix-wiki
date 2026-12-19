@@ -3,18 +3,18 @@ id: mcp
 title: "@helixid/mcp-middleware"
 sidebar_label: "@helixid/mcp-middleware"
 sidebar_position: 3
-description: Reference for @helixid/mcp-middleware — the one-line MCP gate, the in-process verifier, needs_authorization and consent, response proofs, audit, stores, OAuth validation and RFC 9728 helpers.
+description: Reference for @helixid/mcp-middleware — the one-line MCP gate, the in-process verifier, HelixID OAuth, legacy keys and credentials-required tools, needs_authorization and consent, response proofs, audit, stores, OAuth validation and RFC 9728 helpers.
 ---
 
 # `@helixid/mcp-middleware`
 
-The gate for **Model Context Protocol** servers. It verifies HelixID agents' request proofs in the service's own process, accepts OAuth 2.1 bearer tokens on the same server, enforces per-tool scopes and sends audit. For how the pieces fit together, see [MCP Integration](../integrations/mcp.md).
+The gate for **Model Context Protocol** servers. It verifies HelixID agents' request proofs in the service's own process, accepts OAuth 2.1 bearer tokens (from HelixID's own authorization server or any other) and the service's existing API keys on the same server, hands every caller over as one principal, enforces per-tool scopes, keeps chosen tools for verified agents, and sends audit. For how the pieces fit together, see [MCP Integration](../integrations/mcp.md) and [MCP Access](../concepts/mcp-access.md).
 
 ```bash
 npm install @helixid/mcp-middleware @helixid/sdk-js
 ```
 
-`@modelcontextprotocol/sdk` is an **optional peer dependency**: the middleware works on plain request objects and never imports it. `ioredis` and `@aws-sdk/client-dynamodb` with `@aws-sdk/lib-dynamodb` are optional too, loaded only when a Redis or DynamoDB store is chosen. This page describes `@helixid/mcp-middleware` 3.0.0. The Python counterpart is `helix_mcp_middleware`, with the same names in snake case: see [Python SDK](./sdk-py.md#helix_mcp_middleware).
+`@modelcontextprotocol/sdk` is an **optional peer dependency**: the middleware works on plain request objects and never imports it. `ioredis` and `@aws-sdk/client-dynamodb` with `@aws-sdk/lib-dynamodb` are optional too, loaded only when a Redis or DynamoDB store is chosen. This page describes `@helixid/mcp-middleware` 4.0.0. The Python counterpart is `helix_mcp_middleware`, with the same names in snake case: see [Python SDK](./sdk-py.md#helix_mcp_middleware).
 
 ## `helixMcpGate` — the one-line gate
 
@@ -60,12 +60,15 @@ The verifier runs in the service's own process. It resolves the agent's DID docu
 | `requiredScopes` | none | Scopes for every tool when `toolScopes` is unset. |
 | `openMethods` | `initialize`, `notifications/initialized`, `tools/list` | Methods that need no credential. `[]` opens nothing. |
 | `resourceScopes`, `promptScopes` | deny by default | Scopes for `resources/read`, `resources/subscribe`, `resources/unsubscribe` (by URI) and `prompts/get`. |
-| `minimumLevel` | `'L3'` | The lowest Card level (`L1`, `L2`, `L3`) a call must reach. |
-| `tools` | none | Per-tool settings: `minimumLevel`, and `requireDelegation: true`, which makes that tool need a service visa: an agent's own base visas are not enough. |
+| `minimumLevel` | `'L3'` | The lowest Card level (`L1`, `L2`, `L3`) a KYA-OS call must reach. OAuth and legacy callers are not level-checked. |
+| `tools` | none | Per-tool settings: `minimumLevel`; `requireDelegation: true`, which makes that tool need a service visa: an agent's own base visas are not enough; and `credentialsRequired` (`true` keeps the tool for verified agents, `false` exempts it from the global setting). |
 | `l3MinusSatisfiesL3` | `true` | Whether an `L3-minus` call (a proof with no OAuth token to bind to) meets an `L3` minimum. |
 | `needsAuthorization` | none (plain 403) | Answers a call whose service visa is missing or does not cover the tool with `needs_authorization` and a consent link, and verifies the retry that carries the resume token. Built with `createNeedsAuthorization()`. |
 | `oauth` | none | Accept bearer access tokens from one trusted OAuth server, or an array of them (see `OAuthIssuerOptions`). |
 | `validateOAuthToken` | none | `(token) => Promise<AuthResult>`: your own bearer validation, for credentials no standard describes. Use this **or** `oauth`, not both. |
+| `legacy` | none | `{ validate, headers?, defaultScopes? }`: your own API keys or tokens, accepted while clients move over. See [Your own keys](#your-own-keys-legacy). |
+| `credentialsRequired` | `false` | `true` keeps every gated method for verified agents (KYA-OS or HelixID OAuth). Per tool: `tools[name].credentialsRequired`. |
+| `upgrade` | `DEFAULT_UPGRADE_MESSAGE` | `{ message?, url? }`: what a refused legacy or third-party OAuth caller is told. |
 | `audit` | built in | Left out, the gate builds its own audit with `HELIX_API_KEY` (see [Audit](#audit)). Settings (`{ includeToolNames, delivery, outboxDir, startupCheck }`), an `McpAuditTrail` of your own, or `false`. |
 | `kyaos` | none | The KYA-OS runtime from `createKyaOs()`: the handshake tool, sessions, and signed answers. |
 | `wellKnown` | on when the DID is known | `/.well-known/mcp`. `false` turns it off; an object sets the document's other members. |
@@ -74,7 +77,7 @@ The verifier runs in the service's own process. It resolves the agent's DID docu
 | `maxBodyBytes` | 1,000,000 | Larger bodies get 413. |
 | `trustProxy` | `false` | Take the client IP from the first `X-Forwarded-For` entry (for audit only). |
 | `onServerError` | none | Called for 500 and 503 faults. |
-| `authorizationServers`, `resourceName`, `scopesSupported` | `scopesSupported`: every scope in `toolScopes`, `resourceScopes` and `promptScopes` | Fields of the RFC 9728 metadata. |
+| `authorizationServers`, `resourceName`, `scopesSupported` | `authorizationServers`: the issuer of each `helixOAuth()` entry; `scopesSupported`: every scope in `toolScopes`, `resourceScopes` and `promptScopes` | Fields of the RFC 9728 metadata. |
 
 The gate object also exposes `guard`, `metadata`, `metadataUrl`, `mcpPath`, `wellKnown` (the document), `audit` and `auditReady` (a promise of the startup checks).
 
@@ -110,6 +113,93 @@ These defaults are the gate's. The core verifier in `@helixid/sdk-js` (`kyaos.ve
 A service does not have to bind the HelixID issuer to its status list to accept agents hosted by HelixID. The verifier reads the status list behind an agent's card as kept by the `controller` named in the agent's DID document (its account), or by the agent's own DID when the document names none.
 
 A cached status read is not fresh, which lowers a call from `L3` to `L2`. Tools that need `L3` (the default) therefore read status lists live, past the cache.
+
+## HelixID OAuth, your own keys and credentials required
+
+Beside KYA-OS request proofs, the gate takes access tokens from HelixID's authorization server, from third-party
+authorization servers, and the service's own keys, and hands every identified caller to the tool as a `HelixPrincipal`
+on `caller.principal` (also `principalOf(caller)`). The model is in [MCP Access](../concepts/mcp-access.md).
+
+| `authMethod` | How the caller got in | `verifiedAgent` | `id` | Recorded as |
+| --- | --- | --- | --- | --- |
+| `kyaos` | KYA-OS request proof / delegation chain | yes | the agent DID | its DID; `proof.verified`, source `delegation` |
+| `helix-oauth` | access token from HelixID's authorization server (`helixOAuth()`) | yes | the agent DID (`act.sub`) | the Helix-held agent DID; source `grant`, `grantRef` = the consent grant |
+| `oauth` | access token from a third-party authorization server | no | `oauth:<iss>#<sub>` | keyed commitment of `sub`; source `policy` |
+| `legacy` | the service's own key (`legacy.validate`) | no | `legacy:<principalId>` | keyed commitment of the key's owner; source `policy` |
+
+`HelixPrincipal` also carries `scopes`, and where they apply `agentDid`, `subject`, `issuer`, `clientId`,
+`credentialId` (the grant or the chain's root credential), `level`, `proofAssurance` and `legacy` (`{ principalId, label? }`).
+`VERIFIED_AUTH_METHODS` is `['kyaos', 'helix-oauth']`. Every decision about an identified caller is audited with
+`authorization.verificationCode: auth:<method>` (`authVerificationCode()`).
+
+### HelixID OAuth
+
+Register the MCP server at your Helix API as an OAuth resource, with your own login page as its `loginUrl`
+([HTTP API](./http-api.md#oauth-authorization-server-for-mcp-clients)), then:
+
+```typescript
+import { helixMcpGate, helixOAuth, createHelixOAuthLogin } from '@helixid/mcp-middleware';
+
+const resource = 'https://orders.example.com/mcp';
+app.use(helixMcpGate({ resource, toolScopes, oauth: helixOAuth({ helixUrl: HELIX_API_URL, resource }) }));
+// The RFC 9728 metadata now names HELIX_API_URL as the authorization server, unless authorizationServers is set.
+
+// The login page: Helix sends the browser to loginUrl?helix_authorization=<id> (HELIX_AUTHORIZATION_PARAM).
+const login = createHelixOAuthLogin({ helixUrl: HELIX_API_URL, serviceDid, signer });
+app.get('/oauth/login', requireYourOwnLogin, async (req, res) => {
+  const authorizationId = login.authorizationIdOf(req.url);
+  const { url } = await login.complete(authorizationId, req.user.id); // signs the login assertion with the service's key
+  res.redirect(303, url);                                            // Helix asks the user's consent, then returns a code
+});
+```
+
+`helixOAuth({ helixUrl, resource, introspection?, introspectJwts? })` is an `oauth` entry: issuer `helixUrl`, audience
+`resource`, keys from `<helixUrl>/oauth/jwks.json`, `EdDSA` only, `typ: at+jwt` required, scopes from `scope`.
+`createHelixOAuthLogin({ helixUrl, serviceDid, signer, ttlSeconds? })` returns `authorizationIdOf(url | URL | URLSearchParams)`
+and `complete(authorizationId, serviceUserId)`, which resolves to `{ url }`. The assertion lives at most 120 s and
+names the user by your own id (at most 256 characters); tokens carry only a hash of it, as `sub`. `helixUrl` has no default, so
+nothing is sent to `api.helixid.dev` unless you name it. `kyaos.consent.signOAuthLoginAssertion()` in
+[`@helixid/sdk-js`](./sdk-js.md) signs the assertion alone, for a login page built another way.
+
+A HelixID OAuth caller is a verified agent but is not level-checked. Missing a scope, it gets the ordinary
+`insufficient_scope` 403 naming the scope (the client asks for it at the next sign-in), never `needs_authorization`.
+
+### Your own keys (legacy)
+
+```typescript
+helixMcpGate({
+  resource, toolScopes,
+  legacy: {
+    headers: ['x-api-key'],                          // default ['authorization']
+    validate: async ({ header, scheme, value }) => { // undefined: not one of yours
+      const key = await keys.find(value);
+      return key && { principalId: key.accountId, scopes: key.scopes, label: key.name };
+    },
+  },
+});
+```
+
+A bearer JWT from a configured `oauth` issuer always goes to OAuth; any other `Authorization` value goes to `validate`
+first, and an unknown bearer then goes on to OAuth when one is configured. A key `validate` does not know is
+`LEGACY_KEY_INVALID` (401 `invalid_token`). A key in another header next to another credential is
+`CREDENTIAL_CONFLICT`. A `validate` that throws is a server fault (500), not a refusal. `defaultScopes` applies to a
+key whose principal names no scopes.
+
+### Credentials required
+
+`credentialsRequired: true` keeps every gated method for verified agents; `tools: { refund_order: { credentialsRequired: true } }`
+keeps one tool (`false` exempts one from the global setting). It is checked after the scopes and before the Card level.
+A `legacy` or `oauth` caller gets `CredentialsRequiredError` (`CREDENTIALS_REQUIRED`), which `toHttpErrorResponse`
+answers with 401 `insufficient_user_authentication` and an `upgrade` member:
+
+```json
+{ "error": "insufficient_user_authentication", "error_description": "<upgrade message>",
+  "upgrade": { "message": "<upgrade message>", "url": "<upgrade.url>", "authorization_servers": ["<HELIX_API_URL>"] } }
+```
+
+The refusal is audited as `authorization.denied` with reason `credentials_required` (`CREDENTIALS_REQUIRED_REASON`).
+`credentialsRequiredFor(options, toolName)` says whether a tool needs a verified agent. A bad `upgrade` setting throws
+when the gate is built.
 
 ## `needs_authorization` and consent
 
@@ -244,11 +334,15 @@ The status cache (`RedisStatusCacheStore`), the rotation-sequence store (`RedisR
 | `createJwtValidator(options)` | One issuer, JWT access tokens checked against its JWKS. Needs `jwksUri`. |
 | `createIntrospectionValidator(options)` | One issuer, tokens checked by RFC 7662 introspection. Needs `introspection.endpoint`. |
 | `entra(options)`, `auth0(options)`, `okta(options)`, `keycloak(options)` | Provider presets: each returns an `oauth` issuer entry. See [Provider presets](#provider-presets). |
+| `helixOAuth(options)`, `createHelixOAuthLogin(options)`, `HELIX_AUTHORIZATION_PARAM` | HelixID's own authorization server: the `oauth` entry, and the login page's side. See [HelixID OAuth](#helixid-oauth). |
+| `principalOf(caller)`, `HelixPrincipal`, `VERIFIED_AUTH_METHODS` | One shape for every identified caller. |
+| `credentialsRequiredFor()`, `DEFAULT_UPGRADE_MESSAGE`, `CREDENTIALS_REQUIRED_REASON`, `CredentialsRequiredError` | Credentials required. |
+| `authVerificationCode(method)`, `AUTH_VERIFICATION_PREFIX` | The `auth:<method>` audit code. |
 | `protectedResourceMetadataUrl(resource)` | The RFC 9728 metadata URL for a resource: `https://host/.well-known/oauth-protected-resource/<path>`. |
 | `buildProtectedResourceMetadata(input)` | The RFC 9728 metadata document to serve at that URL. |
 | `toHttpErrorResponse(error, { resourceMetadataUrl })` | Maps a middleware error to `{ status, headers: { 'WWW-Authenticate' }, body }`, or `undefined` if the error is not about the caller's credentials. |
 | `ProofError` | Error class for `PROOF_MISSING` and `PROOF_INVALID`. Its `reasons` are the verifier's reason codes. `LevelError` extends it. |
-| `MCPAuthError` | Error class for `CREDENTIAL_CONFLICT`, `OAUTH_TOKEN_INVALID`, `TOOL_NOT_PERMITTED`, `RESOURCE_NOT_PERMITTED`, `PROMPT_NOT_PERMITTED`. |
+| `MCPAuthError` | Error class for `CREDENTIAL_CONFLICT`, `OAUTH_TOKEN_INVALID`, `LEGACY_KEY_INVALID`, `TOOL_NOT_PERMITTED`, `RESOURCE_NOT_PERMITTED`, `PROMPT_NOT_PERMITTED`. |
 | `ToolScopeError` | The `INSUFFICIENT_SCOPE` error. Adds `requiredScope` (the first scope the caller lacked) and `requiredScopes` (everything the tool requires). |
 | `AuthorizationServerUnavailableError` | The OAuth server could not be reached or gave an unusable answer (metadata, JWKS or introspection). Not a bad credential: answer 5xx, never 401. |
 
@@ -258,7 +352,8 @@ The status cache (`RedisStatusCacheStore`), the rotation-sequence store (`RedisR
 | --- | --- |
 | `params._meta["org.kya-os/request-proof"]` of the MCP request (any transport, including stdio) | A HelixID agent's request proof |
 | `params._meta["org.kya-os/delegation-chain"]` | The chain of service visas it acts under, when it acts for someone |
-| `Authorization: Bearer <token>` | OAuth access token. Sent with a proof, it is the proof's sender constraint, not a second caller. |
+| `Authorization: Bearer <token>` | OAuth access token (or, with `legacy`, one of the service's own keys). Sent with a proof, it is the proof's sender constraint, not a second caller. |
+| `legacy.headers` (for example `x-api-key`) | The service's own key, with the `legacy` option |
 | `KYA-OS-Delegation-*` headers | A call another service forwards (with `inboundDelegation`) |
 
 Tool arguments are never read for credentials, except `_kyaos_resume` and `_kyaos_delegation` on a `needs_authorization` retry. `X-Helix-VP` and `_meta["x-helix-vp"]` are not read. The agent side is `kyaos.withRequestProof()` in [`@helixid/sdk-js`](./sdk-js.md#the-request-proof).
@@ -273,6 +368,10 @@ What an OAuth validator resolves to.
 | `scopes` | Granted scopes, compared with the tool's required scopes. |
 | `clientId` | The OAuth client, if known. |
 | `claims` | The full claim set, if you want it. |
+| `issuer` | The issuer that vouched for the token. |
+| `authMethod` | `'helix-oauth'` for a HelixID token (set by `helixOAuth()`), else `'oauth'`. |
+| `actor` | HelixID tokens: the agent DID the token acts for (`act.sub`). |
+| `credentialId` | HelixID tokens: the grant the token rests on (`helix_grant`). |
 
 ## `OAuthIssuerOptions`
 
@@ -352,6 +451,8 @@ const requireHelix = helixidMCPMiddleware({
 | `PROOF_INVALID` | The verifier refused the request proof: a bad signature, another audience, another body, a replayed nonce, a revoked credential. `reasons` carries the verifier's codes. | 401 `invalid_token` |
 | `PROOF_LEVEL_INSUFFICIENT` | The call verified below the tool's minimum Card level (`LevelError`, with `derivedLevel` and `requiredLevel`). | 401 `insufficient_user_authentication` |
 | `OAUTH_TOKEN_INVALID` | A bearer token failed validation, or bearer tokens are not configured. | 401 `invalid_token` |
+| `LEGACY_KEY_INVALID` | `legacy.validate` did not know the key, and no OAuth issuer took it. | 401 `invalid_token` |
+| `CREDENTIALS_REQUIRED` | A legacy or third-party OAuth caller asked for a tool kept for verified agents (`CredentialsRequiredError`, with `upgrade`). | 401 `insufficient_user_authentication`, with the `upgrade` body |
 | `CREDENTIAL_CONFLICT` | Ambiguous credentials: two `Authorization` headers, a malformed one, a chain without a proof next to a bearer token, or forwarding headers next to a `_meta` proof. | 400 `invalid_request` |
 | `KYAOS_REJECTED` | A KYA-OS session or handshake was refused (unknown, expired or another agent's session). | 400 `invalid_request` |
 | `INSUFFICIENT_SCOPE` | The caller lacks a required scope (`ToolScopeError`). | 403 `insufficient_scope`, with `scope="…"` |
@@ -371,6 +472,13 @@ that has a passport but no service visa for the tool is not answered with a plai
 Other errors map to `undefined`: handle them as server errors. That includes `AuthorizationServerUnavailableError`,
 thrown when the OAuth server's metadata, JWKS or introspection endpoint cannot be reached or returns something
 unusable. The caller's token was not shown to be bad, so answer 5xx, never 401. The gate answers 503 with `Retry-After: 5`.
+
+## Upgrading from 3.x
+
+4.0.0 is a major release. `authMethod`, on the caller and on `ToolAuditEvent`, now also takes `'helix-oauth'` and
+`'legacy'`, so an exhaustive `switch` needs the new cases. The caller gains `principal`, and typed authorization
+evidence carries `verificationCode`: tests that compare them whole need the new members. Nothing else changes unless
+you set `helixOAuth()`, `legacy` or `credentialsRequired`.
 
 ## Removed since earlier releases
 

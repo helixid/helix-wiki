@@ -27,6 +27,7 @@ const sidebars: SidebarsConfig = {
         'concepts/authorization-and-scopes',
         'concepts/revocation',
         'concepts/connections',
+        'concepts/mcp-access',
         'concepts/offline-verification',
       ],
     },

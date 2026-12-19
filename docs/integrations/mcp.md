@@ -3,7 +3,7 @@ id: mcp
 title: MCP (Model Context Protocol)
 sidebar_label: MCP
 sidebar_position: 2
-description: Put any MCP server behind HelixID — accept HelixID agents and standard OAuth clients, enforce scopes per tool, and audit every call.
+description: Put any MCP server behind HelixID — accept HelixID agents, MCP clients signed in through HelixID OAuth, standard OAuth clients and your own keys, enforce scopes per tool, and audit every call.
 ---
 
 # MCP (Model Context Protocol)
@@ -13,12 +13,16 @@ puts one decision in front of every tool: who is calling, are they allowed to ca
 answer. The Python counterpart is [`helix_mcp_middleware`](../sdk/sdk-py.md#helix_mcp_middleware), with the same option
 names in snake case.
 
-It accepts two kinds of caller, so existing clients keep working:
+It accepts several kinds of caller, so existing clients keep working:
 
 - **HelixID agents** sign a request proof for each call. The gate verifies it in the service's own process.
+- **MCP clients signed in through HelixID OAuth** send an access token from HelixID's authorization server. They need
+  no SDK and come in as verified agents.
 - **Standard MCP OAuth 2.1 clients** send a bearer access token, validated against your OAuth server.
+- **Your own API keys**, while clients move over (the `legacy` option).
 
-Either way the caller ends up with a set of scopes, checked against the scopes you require for the tool being called.
+Every way, the caller ends up as one principal with a set of scopes, checked against the scopes you require for the tool
+being called. Tools can also be kept for verified agents only. See [MCP Access](../concepts/mcp-access.md).
 
 ```bash
 npm install @helixid/mcp-middleware @helixid/sdk-js @modelcontextprotocol/sdk
@@ -192,8 +196,11 @@ oauth = [
   the `entra` preset reads `scp` and `roles`.
 - **`requireAccessTokenType: true`** accepts only JWTs typed `at+jwt`.
 
-`validateOAuthToken: async (token) => ({ sub, scopes })` remains for credentials no standard describes, such as your own
-API keys presented as bearers. Use it or `oauth`, not both. The option tables are in the
+`validateOAuthToken: async (token) => ({ sub, scopes })` remains for credentials no standard describes. Use it or
+`oauth`, not both. For your own API keys, the `legacy` option is the better fit: key callers are identified as such,
+audited as key-based, and can be refused for tools kept for verified agents
+([MCP Access](../concepts/mcp-access.md#your-own-keys-while-clients-move-over)). HelixID's own authorization server is
+the `helixOAuth()` entry ([HelixID OAuth](../sdk/mcp.md#helixid-oauth)). The option tables are in the
 [package reference](../sdk/mcp.md#oauthissueroptions).
 
 ### What a refusal looks like
